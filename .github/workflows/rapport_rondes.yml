@@ -17,10 +17,11 @@ jobs:
 
     steps:
       - name: 📥 Récupération du code source
-        uses: actions/checkout@v4
+        # v7 = runtime node24 (node20 retiré des runners GitHub le 23/09/2026)
+        uses: actions/checkout@v7
 
       - name: 🐍 Configuration de l'environnement Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
