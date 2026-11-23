@@ -70,12 +70,15 @@ def show():
         res = (
             supabase.table("Agents_Publics")
             .select(
-                "id, id_ident, nom, prenom, id_direction, id_service,"
+                "id, id_ident, nom, prenom, statut, id_direction, id_service,"
                 " permis_conduire, date_dernier_controle_permis,"
                 " autorise_vehicule, Directions(sigle_direction),"
                 " Services(sigle_service)"
             )
-            .eq("statut", "ACTIF")
+            # Tous les agents présents (statuts badge inclus : A_IMPRIMER, IMPRIME,
+            # A_LIVRER, EN_COURS_NEDAP, EN_ATTENTE_PHOTO...) ; seuls les agents
+            # partis (statut CLOTURE posé par IDENTIS au départ) sont exclus.
+            .neq("statut", "CLOTURE")
             .order("nom", desc=False)
             .execute()
         )
@@ -85,7 +88,7 @@ def show():
         return
 
     if not agents:
-        st.info("ℹ️ Aucun agent public au statut ACTIF recensé dans la base.")
+        st.info("ℹ️ Aucun agent public recensé dans la base (agents clôturés exclus).")
         return
 
     # 3. Calcul des compteurs globaux (Metrics)
@@ -105,7 +108,7 @@ def show():
 
     # Cartes d'indicateurs visuels
     c_m1, c_m2, c_m3 = st.columns(3)
-    c_m1.metric("👥 Agents Publics Actifs", total_agents)
+    c_m1.metric("👥 Agents Publics (hors clôtures)", total_agents)
     c_m2.metric(
         "🟢 Autorisation Véhicule Valide",
         nb_autorises,
@@ -122,8 +125,8 @@ def show():
     with col_search:
         recherche = (
             st.text_input(
-                "🔍 Rechercher un agent (Nom, Prénom, Service) :",
-                placeholder="Ex: KUTER, DINUM...",
+                "🔍 Rechercher un agent (Nom, Prénom, Matricule, Service) :",
+                placeholder="Ex: KUTER, Stéphane, GNC-2026-1234, DINUM...",
             )
             .strip()
             .upper()
@@ -161,11 +164,19 @@ def show():
             date_ctrl_str, autorise_manual
         )
 
-        # Application du filtre de recherche
-        if recherche and (
-            recherche not in nom_complet and recherche not in service.upper()
-        ):
-            continue
+        # Application du filtre de recherche (nom, prénom, matricule, service/direction)
+        # => haystack normalisé en MAJUSCULES des deux côtés pour un match insensible à la casse
+        if recherche:
+            haystack = " ".join(
+                [
+                    str(ag.get("nom", "")),
+                    str(ag.get("prenom", "")),
+                    str(id_ident),
+                    service,
+                ]
+            ).upper()
+            if recherche not in haystack:
+                continue
 
         # Application du filtre par statut
         if filtre_statut == "🟢 Valides uniquement" and not est_autorise:
@@ -180,6 +191,10 @@ def show():
             with col_info:
                 st.markdown(f"👤 **{nom_complet}** (`{id_ident}`)")
                 st.caption(f"🏢 Service : **{service}**")
+                # Statut de la fiche (ex: A_IMPRIMER) pour expliquer une situation non ACTIF
+                statut_agent = str(ag.get("statut", "")).upper().strip()
+                if statut_agent and statut_agent != "ACTIF":
+                    st.caption(f"📌 Statut fiche : **{statut_agent}**")
 
                 if est_autorise:
                     st.success("🟢 **AUTORISÉ** à conduire les véhicules")
