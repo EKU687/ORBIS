@@ -79,7 +79,8 @@ def show(user_profile: dict | None = None):
     agent_nom = user_profile.get("full_name") or st.session_state.get("full_name", "Responsable")
 
     # --- 1. CONTRÔLE D'ACCÈS (RESTRICTION STRICTE ADMIN) ---
-    ROLES_AUTORISES = ["ADMIN", "SUPER_ADMIN", "CHARGE_SURETE", "COS"]
+    # 25/11 : COS retiré (réservé à l'hypervision + messagerie cross-site)
+    ROLES_AUTORISES = ["ADMIN", "SUPER_ADMIN", "CHARGE_SURETE"]
 
     if role not in ROLES_AUTORISES:
         st.error(

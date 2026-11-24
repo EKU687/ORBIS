@@ -363,9 +363,13 @@ NAVIGATION_MAP.update(
     }
 )
 
-ROLES_ADMIN_ONLY = ["ADMIN", "SUPER_ADMIN", "CHARGE_SURETE", "COS"]
+# Séparation ADMIN général / COS (25/11) : le COS garde l'hypervision (son écran)
+# mais plus les consignes ciblées admin.
+ROLES_ADMIN_ONLY = ["ADMIN", "SUPER_ADMIN", "CHARGE_SURETE"]
+ROLES_HYPERVISION = ["ADMIN", "SUPER_ADMIN", "CHARGE_SURETE", "COS"]
 if role_actif in ROLES_ADMIN_ONLY:
     NAVIGATION_MAP["consignes_admin"] = "🎯 Consignes Ciblées (Admin)"
+if role_actif in ROLES_HYPERVISION:
     NAVIGATION_MAP["hypervision"] = "🛡️ Hypervision COS"
 
 NAVIGATION_MAP["recherche_prestataires"] = "🔍 Recherche Prestataires"

@@ -193,3 +193,35 @@ c'est l'exception cross-site voulue ; le site restant verrouillé pour les agent
 - ⚠️ Données : agents `DINUM-CSPP` ont `site_defaut=SITE OUEMO` → pour que la boucle
   COS↔agent marche de bout en bout, aligner `site_defaut` sur le site réellement gardé
   (à faire au déploiement DOUMER/DPCI).
+
+---
+
+## 🗓️ Séance du 25/11 (suite 2) — Séparation ADMIN général / agent COS
+
+### Décision
+Le COS n'est **pas** un admin général de l'application : il garde ses capacités
+cross-site (sélecteur de site, messagerie, hypervision, registre) mais perd :
+- 🎯 **Consignes Ciblées (Admin)**
+- 🪪 **Édition des permis**
+
+### Modifications (branche `dev-2026-11`)
+- `app.py` : scission `ROLES_ADMIN_ONLY=[ADMIN, SUPER_ADMIN, CHARGE_SURETE]`
+  (menu consignes_admin) et nouveau `ROLES_HYPERVISION=[..., COS]` (menu
+  « 🛡️ Hypervision COS »). COS inchangé dans `ROLES_MULTI_SITES` et
+  `ROLES_REGISTRE`.
+- `views/consignes_admin.py` : `ROLES_AUTORISES` sans `COS`.
+- `views/permis.py` : `ROLES_HABILITES_PERMIS` sans `COS`.
+
+### Tests
+- `py_compile` OK sur les 3 fichiers.
+- grep : COS présent dans `ROLES_MULTI_SITES` (app.py:165), liste « ADMIN_SURETE »
+  messages non lus (app.py:271), `ROLES_REGISTRE` (app.py:350),
+  `ROLES_HYPERVISION` (app.py:369) ; absent de `ROLES_ADMIN_ONLY`,
+  `ROLES_AUTORISES` (consignes_admin.py:83), `ROLES_HABILITES_PERMIS` (permis.py:60).
+
+### Restant à faire
+- Recette navigateur : COS voit tous les sites + est sélectionnable comme
+  destinataire par les agents ; COS ne voit plus consignes_admin ni l'édition permis.
+- Push `dev-2026-11`, recette, merge `main`, déploiement Streamlit Cloud.
+- Suivi portail-hub : ajouter « COS » à `ROLES_PORTAIL_ET_ORBIS` (portail-hub/app.py:39)
+  + contrôle login en dur (app.py:78) — seulement avec accord utilisateur.

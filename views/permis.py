@@ -56,11 +56,11 @@ def show():
     role = str(user_info.get("role", "")).upper().strip()
 
     # 🎯 Rôles autorisés à éditer et valider les permis de conduire
+    # 25/11 : COS retiré de l'édition des permis (réservé ADMIN/SURETE/HABI)
     ROLES_HABILITES_PERMIS = [
         "HABI_ORBIS",
         "CHARGE_SURETE",
         "ADMIN",
-        "COS",
         "HABILITE",
     ]
     est_admin_ou_habilite = role in ROLES_HABILITES_PERMIS
