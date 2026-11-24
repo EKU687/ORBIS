@@ -54,28 +54,144 @@ def fetch_sites_liste() -> list[str]:
         return ["DINUM", "SITE DOUMER", "SITE OUEMO"]
 
 
-def fetch_utilisateurs_par_site(site_nom: str) -> list[str]:
-    """Récupère dynamiquement les noms des utilisateurs (AGENT_SECU & HABI_ORBIS)."""
-    agents = []
+# Cloisonnement multisite : seuls ces rôles peuvent voir/envoyer hors de leur site
+ROLES_MULTI_SITES = ["CHARGE_SURETE", "ADMIN", "COS", "SUPER_ADMIN"]
+# Rôles pouvant être destinataires d'un message privé
+ROLES_DESTINATAIRES = ["AGENT_SECU", "HABI_ORBIS"]
+
+
+def fetch_site_code(site_nom: str) -> str:
+    """Retourne le code_site (ex: DOUMER) d'un site à partir de son nom_site."""
+    try:
+        res = (
+            supabase.table("Sites")
+            .select("code_site")
+            .eq("nom_site", site_nom)
+            .execute()
+        )
+        if res.data:
+            return str(res.data[0].get("code_site") or site_nom).strip().upper()
+    except Exception as err:
+        print(f"⚠️ Erreur chargement code site {site_nom} : {err}")
+    return str(site_nom).strip().upper()
+
+
+def fetch_site_uuid(site_nom: str):
+    """Retourne l'UUID (Sites.id) d'un site à partir de son nom_site."""
+    try:
+        res = (
+            supabase.table("Sites").select("id").eq("nom_site", site_nom).execute()
+        )
+        if res.data:
+            return res.data[0].get("id")
+    except Exception:
+        pass
+    return None
+
+
+def fetch_utilisateurs_par_site(site_nom: str) -> list[dict]:
+    """Utilisateurs (AGENT_SECU & HABI_ORBIS) rattachés à UN seul site.
+
+    Cloisonnement multisite (25/11) : filtre sur site_defaut == nom du site
+    OU service commençant par le code_site (ex: DPCI-*, DOUMER-*).
+    Retourne une liste de dicts {id, nom, login} (id pour l'adressage par id).
+    """
+    code_site = fetch_site_code(site_nom)
+    site_nom_u = str(site_nom).strip().upper()
+    agents: list[dict] = []
     try:
         res_users = (
             supabase.table("Utilisateur")
-            .select("nom, login, role")
-            .in_("role", ["AGENT_SECU", "HABI_ORBIS"])
+            .select("id, nom, login, role, service, site_defaut")
+            .in_("role", ROLES_DESTINATAIRES)
             .order("nom")
             .execute()
         )
-
-        if res_users.data:
-            for u in res_users.data:
-                nom_agent = str(u.get("nom") or u.get("login") or "").strip().upper()
-                if nom_agent and nom_agent not in agents:
-                    agents.append(nom_agent)
-
+        for u in res_users.data or []:
+            u_site = str(u.get("site_defaut") or "").strip().upper()
+            u_serv = str(u.get("service") or "").strip().upper()
+            match_site = u_site == site_nom_u
+            match_service = bool(code_site) and u_serv.startswith(code_site)
+            if not (match_site or match_service):
+                continue
+            nom_agent = str(u.get("nom") or u.get("login") or "").strip().upper()
+            if nom_agent and all(a["nom"] != nom_agent for a in agents):
+                agents.append(
+                    {
+                        "id": u.get("id"),
+                        "nom": nom_agent,
+                        "login": str(u.get("login") or "").strip().lower(),
+                    }
+                )
     except Exception as err:
         print(f"⚠️ Erreur chargement Utilisateur : {err}")
-
     return agents
+
+
+@st.cache_data(ttl=300)
+def fetch_superviseurs() -> tuple[set, set]:
+    """ids et noms (MAJ) des profils à droits étendus (ROLES_MULTI_SITES)."""
+    ids: set = set()
+    noms: set = set()
+    try:
+        res = (
+            supabase.table("Utilisateur")
+            .select("id, nom, role")
+            .in_("role", ROLES_MULTI_SITES)
+            .execute()
+        )
+        for u in res.data or []:
+            if u.get("id") is not None:
+                ids.add(u["id"])
+            n = str(u.get("nom") or "").strip().upper()
+            if n:
+                noms.add(n)
+    except Exception as err:
+        print(f"⚠️ Erreur chargement superviseurs : {err}")
+    return ids, noms
+
+
+def mc_discussion_has_id_columns() -> bool:
+    """True si la migration multisite (site_uuid/expediteur_id/destinataire_id) est appliquée."""
+    if "mc_disc_has_ids" in st.session_state:
+        return st.session_state["mc_disc_has_ids"]
+    try:
+        supabase.table("mc_discussion").select(
+            "site_uuid, expediteur_id, destinataire_id"
+        ).limit(0).execute()
+        ok = True
+    except Exception:
+        ok = False
+    st.session_state["mc_disc_has_ids"] = ok
+    return ok
+
+
+def build_message_payload(site_nom, expediteur, destinataire, message, has_ids):
+    """Payload d'insertion mc_discussion : champs legacy (noms) + ids si migration OK.
+
+    expediteur: dict {id, nom} ; destinataire: dict {id, nom} OU 'TOUS'/'ADMIN_SURETE'.
+    """
+    if isinstance(destinataire, dict):
+        dest_nom = str(destinataire.get("nom", "")).strip().upper()
+        dest_id = destinataire.get("id")
+    else:
+        dest_nom = str(destinataire).strip().upper()
+        dest_id = None
+    if dest_nom in ("TOUS", "ADMIN_SURETE"):
+        dest_id = None
+
+    payload = {
+        "site_id": site_nom,
+        "expediteur_nom": str(expediteur.get("nom", "")).strip().upper(),
+        "destinataire_nom": dest_nom,
+        "message": message,
+        "lu": False,
+    }
+    if has_ids:
+        payload["site_uuid"] = fetch_site_uuid(site_nom)
+        payload["expediteur_id"] = expediteur.get("id")
+        payload["destinataire_id"] = dest_id
+    return payload
 
 
 def show():
@@ -85,11 +201,15 @@ def show():
     user_info = st.session_state.get("user_profile", {"full_name": "Agent PC Security"})
     user_nom = str(user_info.get("full_name", "Agent PC")).strip().upper()
     role_user = str(user_info.get("role", "AGENT_SECU")).upper().strip()
+    user_id = user_info.get("id")
+    site_defaut_user = str(user_info.get("site_defaut", site_session)).upper().strip()
 
-    # Détection des privilèges d'administration
-    is_user_admin = any(
-        k in role_user for k in ["ADMIN", "SUPER_ADMIN", "CHARGE_SURETE", "COS"]
-    ) or any(k in user_nom for k in ["KUTER", "ADMIN", "SURETE"])
+    # Droits étendus (vue cross-site) : PAR RÔLE UNIQUEMENT — plus de test sur le
+    # nom (usurpation par homonymie supprimée, 25/11)
+    est_multi_sites = (role_user in ROLES_MULTI_SITES) or (
+        site_defaut_user in ["TOUS", "ALL"]
+    )
+    is_user_admin = est_multi_sites
 
     st.caption(
         f"Espace de communication sécurisé | Site actif : **{site_session}** | Connecté : **{user_nom}**"
@@ -106,18 +226,31 @@ def show():
         idx_site = liste_sites.index(site_session) if site_session in liste_sites else 0
 
         with c_site:
-            site_destinataire = st.selectbox(
-                "📍 Site destinataire :",
-                options=liste_sites,
-                index=idx_site,
-                key="select_site_dest",
-            )
+            if est_multi_sites:
+                # Profil à droits étendus (ADMIN / COS / CHARGE_SURETE...) : cross-site autorisé
+                site_destinataire = st.selectbox(
+                    "📍 Site destinataire :",
+                    options=liste_sites,
+                    index=idx_site,
+                    key="select_site_dest",
+                )
+            else:
+                # Cloisonnement multisite : un agent ne peut écrire QUE sur son site
+                site_destinataire = st.selectbox(
+                    "📍 Site destinataire :",
+                    options=[site_session],
+                    index=0,
+                    disabled=True,
+                    key="select_site_dest",
+                    help="Profil standard : envoi limité à votre site de rattachement.",
+                )
 
         liste_agents = fetch_utilisateurs_par_site(site_destinataire)
+        agents_map = {a["nom"]: a for a in liste_agents if a["nom"] != user_nom}
         options_destinataires = [
             "TOUS (Diffusion Générale)",
             "🛡️ ADMIN / SURETE (Direction)",
-        ] + [ag for ag in liste_agents if ag != user_nom]
+        ] + list(agents_map.keys())
 
         with c_agent:
             agent_destinataire = st.selectbox(
@@ -143,15 +276,30 @@ def show():
                 else:
                     dest_final = agent_destinataire
 
-                payload = {
-                    "site_id": site_destinataire,
-                    "expediteur_nom": user_nom,
-                    "destinataire_nom": dest_final,
-                    "message": message_text.strip(),
-                    "lu": False,
-                }
+                dest_obj = agents_map.get(dest_final, dest_final)
+                payload = build_message_payload(
+                    site_destinataire,
+                    {"id": user_id, "nom": user_nom},
+                    dest_obj,
+                    message_text.strip(),
+                    mc_discussion_has_id_columns(),
+                )
                 try:
-                    supabase.table("mc_discussion").insert(payload).execute()
+                    try:
+                        supabase.table("mc_discussion").insert(payload).execute()
+                    except Exception:
+                        # Repli si la migration (colonnes *_id / site_uuid) n'est pas appliquée
+                        legacy = {
+                            k: payload[k]
+                            for k in (
+                                "site_id",
+                                "expediteur_nom",
+                                "destinataire_nom",
+                                "message",
+                                "lu",
+                            )
+                        }
+                        supabase.table("mc_discussion").insert(legacy).execute()
                     st.toast(
                         f"Message transmis à **{dest_final}** sur **{site_destinataire}** !",
                         icon="✅",
@@ -196,13 +344,16 @@ def show():
                 txt = msg.get("message", "")
                 dt_str = formatter_horodatage_nc(msg.get("created_at"))
 
-                # Règle de confidentialité
+                # Règle de confidentialité (nom legacy + id si migration appliquée)
                 est_pour_moi = (
                     (dest == user_nom)
                     or (dest == "TOUS")
-                    or (dest == "ADMIN_SURETE" and is_user_admin)
+                    or (dest == "ADMIN_SURETE" and est_multi_sites)
+                    or (user_id is not None and msg.get("destinataire_id") == user_id)
                 )
-                est_de_moi = exp == user_nom
+                est_de_moi = (exp == user_nom) or (
+                    user_id is not None and msg.get("expediteur_id") == user_id
+                )
 
                 if is_user_admin or est_pour_moi or est_de_moi:
                     nb_msg_affiches += 1
@@ -210,8 +361,9 @@ def show():
                     if not est_lu and est_pour_moi and not est_de_moi and msg_id:
                         ids_a_marquer_lus.append(msg_id)
 
-                    msg_from_admin = any(
-                        k in exp for k in ["KUTER", "ADMIN", "SURETE", "COS"]
+                    sup_ids, sup_noms = fetch_superviseurs()
+                    msg_from_admin = (exp in sup_noms) or (
+                        msg.get("expediteur_id") in sup_ids
                     )
                     avatar_icon = "🛡️" if msg_from_admin else "👮‍♂️"
 

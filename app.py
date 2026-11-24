@@ -148,6 +148,7 @@ def charger_sites_actifs() -> list[str]:
 user_auth = auth.get_user_info()
 
 st.session_state["user_profile"] = {
+    "id": user_auth.get("id"),
     "full_name": user_auth.get("nom", user_auth.get("login", "AGENT")),
     "role": str(user_auth.get("role", "AGENT_SECU")).upper().strip(),
     "site_defaut": user_auth.get("site_defaut", "DINUM"),

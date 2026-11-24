@@ -1,6 +1,7 @@
 # 📋 ORBIS — Suivi de Développement
 
-**Dernière mise à jour :** 23/11/2026 — création du suivi + branche `dev-2026-11`
+**Dernière mise à jour :** 25/11/2026 — chantier MULTISITE : problème messagerie cloisonnée posé (analyse)
+**Branche courante :** `dev-2026-11` (créée depuis `main` @ `c1766b4`, **locale uniquement** — pas encore pushée sur origin)
 **Branche courante :** `dev-2026-11` (créée depuis `main` @ `c1766b4`, **locale uniquement** — pas encore pushée sur origin)
 **Branche prod :** `main` = `origin/main` (à jour)
 **Ancienne branche `dev`** : obsolète (0 commit unique vs main, laissée telle quelle)
@@ -58,3 +59,118 @@ Reprendre le DEV sur ORBIS avec un suivi de développement propre et une branche
 ### Prochaine action
 - À définir avec l'utilisateur : prochain chantier DEV sur ORBIS main courante
   (CONTEXT.md §4 : MCE, ergonomie, alertes Brevo) ou chantier sécurité RLS.
+
+---
+
+## 🗓️ Séance du 25/11 — Chantier MULTISITE : problème posé (messagerie interne)
+
+### Contexte métier
+ORBIS n'est utilisé aujourd'hui que sur DINUM, mais la direction **DPCI** va être
+équipée : ORBIS sera mis en service sur **DOUMER** (voire LYS ROUGE). Constat :
+**rien n'est cloisonné par site** côté messagerie interne.
+
+### Règle métier demandée
+- **Cloisonnement par site** : un agent DINUM ne doit pas pouvoir écrire à un agent
+  de DOUMER (et inversement), **sauf profil admin**.
+- **Exception COS** : le Centre Opérationnel de Sûreté doit pouvoir échanger avec
+  les agents d'un site **en crise / incident**.
+
+### Analyse du code actuel (`views/discussion.py`, 263 lignes)
+Groundwork multisite déjà présent dans `app.py` : sélecteur de site en sidebar
+limité à `ROLES_MULTI_SITES = [CHARGE_SURETE, ADMIN, COS, SUPER_ADMIN]` (ou
+`site_defaut` = TOUS/ALL) ; les autres utilisateurs sont verrouillés sur leur
+`site_defaut` ; `st.session_state["site_actif"]` = site retenu ; le badge
+« messages non lus » filtre déjà par `site_id == site_actif`.
+
+**Mais la messagerie (`discussion.py`) n'est PAS cloisonnée :**
+1. **Selectbox « Site destinataire » = tous les sites actifs** (`Sites.actif=true`,
+   6 sites en base : IEKAWE, STATION-N, VILLE/DSF, FERRY, OUEMO, DOUMER) → n'importe
+   quel agent peut envoyer sur n'importe quel site (défaut = son site, mais changeable).
+2. **`fetch_utilisateurs_par_site(site_nom)` ignore son paramètre** : la requête
+   `Utilisateur` filtre seulement `role in [AGENT_SECU, HABI_ORBIS]` → la liste des
+   destinataires contient **tous les agents de tous les sites** (fuite de noms +
+   messagerie cross-site par nom).
+3. **« TOUS (Diffusion Générale) »** dispo sur le site choisi → un agent DINUM peut
+   broadcaster « TOUS » sur SITE DOUMER.
+4. **Adressage par chaînes de noms** (`expediteur_nom`, `destinataire_nom`) sans id :
+   `mc_discussion` n'a pas de `destinataire_id`/`expediteur_id` → collisions de noms
+   possibles ; `site_id` stocke le **nom** du site (pas l'UUID de `Sites`).
+5. **`is_user_admin` inclut un test en dur sur le nom** (`"KUTER"/"ADMIN"/"SURETE" in
+   user_nom`) en plus du rôle → usurpation possible par homonymie ; la vue
+   supervision (tous sites) en dépend.
+6. Côté lecture, le filtre de confidentialité n'est fait **qu'en Python** après
+   requête (et l'audit 23/11 a montré que la clé publishable a de toute façon un
+   accès complet à la table — la vraie barrière devra être la RLS, chantier week-end).
+
+Données constatées (lecture seule) : `Sites` 6 sites actifs ; `Utilisateur` a
+`site_defaut` + `service` (ex. `DINUM-CSPP`) + `role` (AGENT_SECU×7, USER×7,
+ADMIN×2, HABI_ORBIS×1, IMPRIMEUR×1 — **pas de rôle COS en base Utilisateur
+aujourd'hui**) ; `mc_discussion.site_id` = nom de site (ex. « SITE OUEMO »).
+
+### Options proposées (à décider)
+- **A. Cloisonnement par rôle (recommandé, rapide)** : pour les non-multi-sites,
+  selectbox site destinataire verrouillée sur `site_actif` ; destinataires listés =
+  utilisateurs du site (`site_defaut` == site ou service commençant par le code
+  site) ; « TOUS » et « ADMIN_SURETE » conservés par site. Les rôles
+  `ROLES_MULTI_SITES` (dont COS) gardent la vue cross-site. Supprimer le test
+  en dur sur le nom (rôle uniquement). COS en crise = COS choisit le site et
+  écrit à ses agents / TOUS.
+- **B. Cross-site COS strictement lié à une crise/incident** : le COS ne peut
+  écrire hors de son site que si une crise/incident est ouvert sur le site cible
+  (flag en base, ex. sur la vacation / un événement de gravité haute). Plus sûr,
+  plus complexe.
+- **C. Durcissement modèle de données** (à faire avec A) : `mc_discussion` passe en
+  `site_id` = UUID de `Sites`, ajout `expediteur_id` / `destinataire_id`
+  (FK `Utilisateur.id`) + migration SQL de backfill ; adressage par id, plus par nom.
+- La **vraie barrière en lecture/écriture** reste la RLS (chantier week-end, doc
+  `docs/AUDIT_SECURITE_RLS_2026-11-23.md`) : policies par site côté PostgreSQL.
+
+### Décision
+- **A + C retenus** (décision utilisateur 25/11). Option B (cross-site COS lié à une
+  crise) et RLS reportées à plus tard.
+
+### Implémentation (25/11, branche dev-2026-11) — options A+C
+Fichiers modifiés :
+- `views/discussion.py` :
+  - `ROLES_MULTI_SITES` / `ROLES_DESTINATAIRES` ; droits étendus **par rôle
+    uniquement** (test en dur sur le nom « KUTER/ADMIN/SURETE » supprimé)
+  - selectbox « Site destinataire » **verrouillée sur `site_actif`** (disabled) pour
+    les profils non multi-sites ; liste complète pour ADMIN/COS/CHARGE_SURETE/SUPER_ADMIN
+  - `fetch_utilisateurs_par_site(site_nom)` filtre VRAIMENT par site maintenant
+    (`site_defaut == nom_site` OU `service` commence par le `code_site`) et renvoie
+    des dicts `{id, nom, login}`
+  - envoi : payload via `build_message_payload` (champs legacy + `site_uuid` /
+    `expediteur_id` / `destinataire_id` si migration appliquée, repli legacy sinon)
+  - lecture : confidentialité par id (`destinataire_id`/`expediteur_id`) + repli nom ;
+    badge « vue supervision » réservé aux multi-sites ; `fetch_superviseurs()` pour
+    l'avatar admin (par rôle, plus par nom)
+- `app.py` : `user_profile` embarque désormais `id` (Utilisateur.id)
+- `sql/migration_mc_discussion_multisite.sql` (nouveau, idempotent) : ajout colonnes
+  `site_uuid` (FK Sites.id), `expediteur_id`, `destinataire_id` (FK Utilisateur.id)
+  + backfill + index — **à appliquer dans le SQL Editor Supabase**
+
+### Tests exécutés (25/11)
+- `py_compile` discussion.py + app.py : OK
+- `_test_multisite_msg_tmp.py` (read-only, non commité) : **TEST_MULTISITE_MSG_OK** —
+  6 sites actifs ; DOUMER → seul l'agent test (id 24) ; OUEMO → 7 agents ; aucune
+  intersection DOUMER/OUEMO ; payloads legacy vs ids (TOUS/ADMIN_SURETE →
+  destinataire_id NULL) ; sonde colonnes id OK (False tant que migration non appliquée)
+
+### Tests non réalisés
+- Migration SQL à appliquer côté Supabase (fichier fourni) puis re-test avec ids
+- Recette navigateur multisite (agent OUEMO/DINUM verrouillé sur son site ; admin
+  cross-site ; COS à créer en base avec rôle COS)
+
+### Problèmes connus / données
+- `Utilisateur.service` vs `site_defaut` incohérents (ex: agents service
+  `DINUM-CSPP` mais `site_defaut=SITE OUEMO`) : le filtre accepte les deux ; à nettoyer
+  lors de la mise en service DOUMER/DPCI. Aucun site « DINUM » dans `Sites`
+  (fallback service `DINUM-*` utilisé).
+
+### Prochaine action
+- ✅ Commit fait sur `dev-2026-11` (voir git log).
+- **À faire côté utilisateur** : appliquer `sql/migration_mc_discussion_multisite.sql`
+  (SQL Editor Supabase) ; créer un utilisateur **COS** — rôle inexistant en base
+  aujourd'hui (voir `sql/check_utilisateur_role.sql` : diagnostic des contraintes
+  CHECK, une 23514 signifiera qu'il faut ouvrir le check sur 'COS').
+- Recette navigateur multisite, puis push de la branche si OK.
