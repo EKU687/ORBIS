@@ -169,8 +169,27 @@ Fichiers modifiés :
 
 ### Prochaine action
 - ✅ Commit fait sur `dev-2026-11` (voir git log).
-- **À faire côté utilisateur** : appliquer `sql/migration_mc_discussion_multisite.sql`
-  (SQL Editor Supabase) ; créer un utilisateur **COS** — rôle inexistant en base
-  aujourd'hui (voir `sql/check_utilisateur_role.sql` : diagnostic des contraintes
-  CHECK, une 23514 signifiera qu'il faut ouvrir le check sur 'COS').
+- ✅ Migration appliquée côté Supabase ; test re-joué : **TEST_MULTISITE_MSG_OK**
+  avec `mc_disc_has_ids=True** ; backfill vérifié (13/13 site_uuid + expediteur_id,
+  4/13 destinataire_id, 9 TOUS/ADMIN_SURETE à NULL).
+- ✅ Compte COS créé : `agent-cos` (id 26, `nom='TEST MULTISITES'`, role='COS',
+  site_defaut='DINUM') — **test insert/delete gardé : aucune contrainte CHECK ne
+  bloque role='COS'** (HTTP 201 puis delete, 0 résidu). Rôle ajouté en SQL direct.
 - Recette navigateur multisite, puis push de la branche si OK.
+
+### 25/11 (suite) — Réponse des agents au COS : superviseurs sélectionnables comme destinataires
+Décision utilisateur : plutôt qu'un bouton « répondre » avec garde, on rend les
+**superviseurs (COS/ADMIN/CHARGE_SURETE/SUPER_ADMIN) sélectionnables par tous** —
+c'est l'exception cross-site voulue ; le site restant verrouillé pour les agents.
+
+- `views/discussion.py` : `fetch_superviseurs()` renvoie désormais aussi la liste
+  `{id, nom, role}` ; nouveau `build_recipient_options(user_nom, agents, superviseurs)`
+  → options = TOUS + ADMIN_SURETE + superviseurs (« 🛡️ NOM (ROLE) ») + agents du site
+  (soi exclu) ; envoi via `dest_map` (payload id si migration OK).
+- Tests 25/11 : `py_compile` OK ; `_test_dest_cos_tmp.py` **TEST_DEST_COS_OK** —
+  COS (id 26) présent et sélectionnable ; options d'un agent OUEMO = TOUS +
+  ADMIN_SURETE + 3 superviseurs + 6 agents OUEMO, **aucun agent DOUMER** ;
+  payload réponse→COS : `destinataire_id=26` + `site_uuid` OK.
+- ⚠️ Données : agents `DINUM-CSPP` ont `site_defaut=SITE OUEMO` → pour que la boucle
+  COS↔agent marche de bout en bout, aligner `site_defaut` sur le site réellement gardé
+  (à faire au déploiement DOUMER/DPCI).

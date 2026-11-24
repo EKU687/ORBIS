@@ -129,10 +129,11 @@ def fetch_utilisateurs_par_site(site_nom: str) -> list[dict]:
 
 
 @st.cache_data(ttl=300)
-def fetch_superviseurs() -> tuple[set, set]:
-    """ids et noms (MAJ) des profils à droits étendus (ROLES_MULTI_SITES)."""
+def fetch_superviseurs() -> tuple[set, set, list]:
+    """Profils à droits étendus (ROLES_MULTI_SITES) : (ids, noms MAJ, liste {id, nom, role})."""
     ids: set = set()
     noms: set = set()
+    liste: list = []
     try:
         res = (
             supabase.table("Utilisateur")
@@ -146,9 +147,35 @@ def fetch_superviseurs() -> tuple[set, set]:
             n = str(u.get("nom") or "").strip().upper()
             if n:
                 noms.add(n)
+                liste.append(
+                    {"id": u.get("id"), "nom": n, "role": str(u.get("role") or "").upper()}
+                )
     except Exception as err:
         print(f"⚠️ Erreur chargement superviseurs : {err}")
-    return ids, noms
+    return ids, noms, liste
+
+
+def build_recipient_options(user_nom: str, agents: list, superviseurs: list):
+    """Options du select 'Destinataire' + map label -> objet.
+
+    Cloisonnement multisite (25/11) : un agent ne voit que les agents de SON site,
+    + les superviseurs (COS / ADMIN / CHARGE_SURETE / SUPER_ADMIN) qui sont
+    l'exception cross-site (ils peuvent interagir avec tout le monde),
+    + les pseudo-destinataires TOUS et ADMIN_SURETE.
+    Retourne (options: list[str], dest_map: dict label -> dict|str).
+    """
+    dest_map = {
+        "TOUS (Diffusion Générale)": "TOUS",
+        "🛡️ ADMIN / SURETE (Direction)": "ADMIN_SURETE",
+    }
+    for s in superviseurs:
+        if s["nom"] != user_nom:
+            label = f"🛡️ {s['nom']} ({s['role']})"
+            dest_map[label] = {"id": s["id"], "nom": s["nom"]}
+    for a in agents:
+        if a["nom"] != user_nom:
+            dest_map[a["nom"]] = a
+    return list(dest_map.keys()), dest_map
 
 
 def mc_discussion_has_id_columns() -> bool:
@@ -246,11 +273,10 @@ def show():
                 )
 
         liste_agents = fetch_utilisateurs_par_site(site_destinataire)
-        agents_map = {a["nom"]: a for a in liste_agents if a["nom"] != user_nom}
-        options_destinataires = [
-            "TOUS (Diffusion Générale)",
-            "🛡️ ADMIN / SURETE (Direction)",
-        ] + list(agents_map.keys())
+        sup_ids, sup_noms, sup_liste = fetch_superviseurs()
+        options_destinataires, dest_map = build_recipient_options(
+            user_nom, liste_agents, sup_liste
+        )
 
         with c_agent:
             agent_destinataire = st.selectbox(
@@ -269,14 +295,13 @@ def show():
 
         if st.button("📤 Envoyer le message", type="primary", use_container_width=True):
             if message_text.strip():
-                if agent_destinataire == "TOUS (Diffusion Générale)":
+                dest_obj = dest_map.get(agent_destinataire, agent_destinataire)
+                if dest_obj == "TOUS":
                     dest_final = "TOUS"
-                elif agent_destinataire == "🛡️ ADMIN / SURETE (Direction)":
+                elif dest_obj == "ADMIN_SURETE":
                     dest_final = "ADMIN_SURETE"
                 else:
-                    dest_final = agent_destinataire
-
-                dest_obj = agents_map.get(dest_final, dest_final)
+                    dest_final = dest_obj["nom"]
                 payload = build_message_payload(
                     site_destinataire,
                     {"id": user_id, "nom": user_nom},
@@ -361,7 +386,7 @@ def show():
                     if not est_lu and est_pour_moi and not est_de_moi and msg_id:
                         ids_a_marquer_lus.append(msg_id)
 
-                    sup_ids, sup_noms = fetch_superviseurs()
+                    sup_ids, sup_noms, _sup_liste = fetch_superviseurs()
                     msg_from_admin = (exp in sup_noms) or (
                         msg.get("expediteur_id") in sup_ids
                     )
