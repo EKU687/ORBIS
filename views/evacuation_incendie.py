@@ -17,8 +17,13 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.append(str(ROOT_DIR))
 
 from utils.db_client import supabase
+from utils.site_tools import normaliser_site
 
 TZ_NC = zoneinfo.ZoneInfo("Pacific/Noumea")
+
+# Alias legacy : le flux AEOS externe (hors dépôt) écrit encore site_id='DINUM',
+# qui désigne le site physique OUEMO (décision 25/11).
+ALIAS_SITE_LEGACY = {"SITE OUEMO": ["SITE OUEMO", "DINUM"]}
 
 
 def get_now_nc() -> datetime.datetime:
@@ -28,19 +33,44 @@ def get_now_nc() -> datetime.datetime:
 def fetch_aeos_presents(site_id: str) -> list[dict]:
     """Récupère les permanents présents remontés automatiquement par AEOS.
 
-    25/11 multisite : STRICTEMENT le site demandé. L'ancien « repli de
-    sécurité » qui remontait TOUS les sites quand le site strict était vide
-    a été supprimé (c'était la fuite cross-site de « Présences sur site »).
+    25/11 multisite : STRICTEMENT le site demandé (fail-closed). L'ancien
+    « repli de sécurité » qui remontait TOUS les sites quand le site strict
+    était vide a été supprimé (c'était la fuite cross-site de « Présences
+    sur site »). Alias legacy géré : 'DINUM' = 'SITE OUEMO' (flux AEOS
+    externe). Dédoublonnage par nom (le flux externe réécrit des lignes).
     """
     try:
-        site_target = str(site_id).upper().strip() if site_id else "DINUM"
-        res = (
-            supabase.table("aeos_presence")
-            .select("*")
-            .eq("site_id", site_target)
-            .execute()
-        )
-        return res.data or []
+        site_target = normaliser_site(site_id) or "DINUM"
+        valeurs = ALIAS_SITE_LEGACY.get(site_target, [site_target])
+        if len(valeurs) > 1:
+            res = (
+                supabase.table("aeos_presence")
+                .select("*")
+                .in_("site_id", valeurs)
+                .execute()
+            )
+        else:
+            res = (
+                supabase.table("aeos_presence")
+                .select("*")
+                .eq("site_id", site_target)
+                .execute()
+            )
+        # Dédoublonnage par nom (garde la ligne la plus récente)
+        dedup: dict[str, dict] = {}
+        for row in res.data or []:
+            nom = (
+                f"{row.get('nom', '')} {row.get('prenom', '')}".strip().upper()
+                or str(row.get("nom_complet", "")).strip().upper()
+            )
+            if not nom:
+                continue
+            courant = dedup.get(nom)
+            if not courant or str(row.get("updated_at") or "") >= str(
+                courant.get("updated_at") or ""
+            ):
+                dedup[nom] = row
+        return list(dedup.values())
     except Exception as e:
         st.error(f"⚠️ Erreur chargement AEOS : {e}")
         return []

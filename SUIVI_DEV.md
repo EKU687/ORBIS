@@ -303,3 +303,33 @@ cross-site (sélecteur de site, messagerie, hypervision, registre) mais perd :
 - Recette navigateur : agent DOUMER ne voit plus visiteurs/hôtes/présences OUEMO.
 - Suivi : vérifier le cloisonnement des modules restants (main_courante, registre,
   suivi_rondes, anomalies, recherche_prestataires) — audit rapide à faire.
+
+### 25/11 (suite 5) — SQL exécutés + correctif alias AEOS
+- ✅ `migration_sites_badges.sql` exécuté : `sites_badges` seedé SITE OUEMO
+  (VISITEUR V.001–V.030 ×30, TEMPORAIRE T.001–T.020 ×20). Re-test :
+  `fetch_badges_site('SITE OUEMO','VISITEUR')` → source=**bdd** (30) ;
+  `('SITE DOUMER','VISITEUR')` → source=**vide** [] (cloisonnement strict OK).
+- ✅ `normalize_site_legacy.sql` exécuté : `Utilisateur.site_defaut` 100%
+  normalisé (SITE DOUMER pour agent 24 + COS 26 ; SITE OUEMO pour tous les
+  autres) ; `mc_evenements` 1000/1000 en SITE OUEMO ; autres tables inchangées.
+- ⚠️ Constat : `aeos_presence` contient encore 82 lignes 'DINUM' (doublons du
+  seed 81 'SITE OUEMO' — 163 rows / 82 noms). **Le flux AEOS externe (hors
+  dépôt, aucun workflow dans `.github/`) écrit toujours `site_id='DINUM'`**.
+  → Normaliser la table ne suffit pas : géré en LECTURE par alias.
+- Correctif `views/evacuation_incendie.py` `fetch_aeos_presents` : alias
+  `SITE OUEMO` = `['SITE OUEMO','DINUM']` (`.in_`), autres sites strict ;
+  dédoublonnage par nom (garde `updated_at` le plus récent). Repli « tous
+  sites » supprimé (déjà fait en suite 4).
+- Test `_test_evac_aeos_tmp.py` **TEST_EVAC_AEOS_OK** : OUEMO → 82 personnes
+  dédoublonnées ; DOUMER → [] ; FERRY → []. py_compile OK.
+- Suivi noté : `app_evac.py` (mini-app console de crise, déployée aussi) lit
+  `aeos_presence` en strict + colonnes badge legacy (`num_badge`/`nom_porteur`)
+  → même traitement à prévoir (alias + colonnes) si ce chantier est validé.
+- Optionnel (pas exécuté) : cleanup des 82 lignes 'DINUM' d'`aeos_presence`
+  une fois le flux externe corrigé — à faire avec le chantier RLS.
+
+### Restant à faire
+- Recette navigateur (agent DOUMER vs OUEMO) + config badges SITE DOUMER via
+  le module admin, puis re-test `fetch_badges_site(DOUMER)` → bdd.
+- Audit cloisonnement modules restants : main_courante, registre, suivi_rondes,
+  anomalies, recherche_prestataires, app_evac.py.
