@@ -333,3 +333,22 @@ cross-site (sélecteur de site, messagerie, hypervision, registre) mais perd :
   le module admin, puis re-test `fetch_badges_site(DOUMER)` → bdd.
 - Audit cloisonnement modules restants : main_courante, registre, suivi_rondes,
   anomalies, recherche_prestataires, app_evac.py.
+
+### 25/11 (suite 6) — Décision : Recherche Prestataires volontairement GLOBALE
+- Recette navigateur multisite **validée** par l'utilisateur (« Test valide »).
+- « 🔍 Recherche Prestataires » (`views/recherche_prestataires.py`) reste
+  **sans filtre de site, volontairement** : les prestataires peuvent intervenir
+  sur plusieurs sites selon le contrat (ex. Socometra — clim — intervient à
+  OUEMO et DOUMER). `Prestataires.id_sites` est un tableau multi-sites.
+- Cohérence : dans « Visiteur imprévu », `fetch_hotes_site` filtre
+  `id_sites contains [UUID site]` → un prestataire multi-site apparaît comme
+  hôte référent sur chaque site où il est déclaré ; les Agents_Publics restent
+  strictement mono-site (`id_site` unique). Aucun changement de code.
+- Audit des autres modules : main_courante, suivi_rondes, anomalies, registre
+  déjà cloisonnés par site ✓ (registre = menu multi-sites avec sélecteur de
+  site « Tous les sites » légitime pour ces rôles).
+
+### Prochaine action
+- À décider avec l'utilisateur : push de `dev-2026-11` + merge main + deploy
+  Streamlit Cloud, ou chantier suivant d'abord (app_evac.py : alias AEOS +
+  colonnes badge legacy ; cleanup aeos_presence 'DINUM' avec le chantier RLS).
