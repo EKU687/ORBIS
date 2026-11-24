@@ -237,3 +237,69 @@ cross-site (sélecteur de site, messagerie, hypervision, registre) mais perd :
 - Tests : `py_compile` OK (app.py, views/permis.py) ; grep OK.
 - Note : « 🚨 Anomalies & Consignes Générales » reste visible pour tous (ce n'est
   PAS l'admin des consignes ciblées) — conforme à la décision.
+
+---
+
+## 🗓️ Séance du 25/11 (suite 4) — Chantier MULTISITE : visiteurs, badges, présences
+
+### Décisions utilisateur
+- Planning visiteurs attendus : **100% BDD** (plus de Google Sheet ASAP).
+- Badges physiques : **listés PAR SITE**, gérés via un nouveau module admin.
+- `evacuation_incendie` (« Présences sur site ») aussi cloisonné par site.
+- « DINUM » = la direction ; le site physique est **OUEMO** → la valeur legacy
+  `DINUM` est normalisée en `SITE OUEMO`.
+
+### Diagnostic (sondes BDD lecture seule)
+- Fuite « visiteurs attendus » : `visiteurs_attendus.py` concattait un CSV Google
+  Sheet partagé (44 lignes, aucune colonne site) à la liste BDD.
+- Fuite « présences » : `fetch_aeos_presents` avait un « repli de sécurité » qui
+  remontait **tous** les sites quand le site strict était vide (et `aeos_presence`
+  contient 'DINUM' ×81, jamais 'SITE OUEMO' → le filtre strict ne matchait jamais).
+- Fuite « hôtes référents » : `visiteur_imprevu.py` listait tous les
+  Agents_Publics + Prestataires sans filtre site.
+- Listes de badges en dur : V.001–V.030 (×2) et T.001–T.020.
+- Bug silencieux : `visiteurs_attendus.py` / `evacuation_incendie.py` utilisaient
+  `nom_porteur`/`num_badge`/`heure_restitution` (colonnes inexistantes ;
+  `badges_temporaires` a `beneficiaire_nom`/`numero_badge`/`restitue_at`).
+
+### Modifications (branche `dev-2026-11`)
+- **Nouveau `utils/site_tools.py`** : `normaliser_site`, `site_uuid_from_nom`,
+  `fetch_badges_site(site, categorie)` (sources : bdd / vide / fallback historique,
+  fail-closed), `fetch_hotes_site(site)` (Agents_Publics.id_site +
+  Prestataires.id_sites contains UUID ; site inconnu → []).
+- `views/visiteurs_attendus.py` : sheet ASAP supprimé (planning = BDD
+  `orbis_visiteurs_importes` déjà filtré par site) ; badges V. du site via
+  `sites_badges` ; colonnes badge corrigées (beneficiaire_nom, numero_badge,
+  restitue_at, upsert on_conflict `site_id,numero_badge`).
+- `views/visiteur_imprevu.py` : hôtes filtrés par site ; badges V. du site.
+- `views/badges.py` : badges T. du site via `sites_badges`.
+- `views/evacuation_incendie.py` : repli « tous sites » supprimé (fail-closed) ;
+  lecture badges_temporaires sur les vraies colonnes.
+- **Nouveau `views/badges_sites_admin.py`** + menu « 🏷️ Badges par Site (Admin) »
+  (rôles ADMIN/SUPER_ADMIN/CHARGE_SURETE uniquement) : CRUD des numéros par
+  site et par catégorie (VISITEUR/TEMPORAIRE).
+- **SQL à exécuter côté Supabase** (fichiers fournis, à lancer par l'utilisateur) :
+  - `sql/migration_sites_badges.sql` : table `sites_badges` + seed SITE OUEMO
+    (V.001–V.030, T.001–T.020).
+  - `sql/normalize_site_legacy.sql` : 'DINUM'→'SITE OUEMO' (Utilisateur.site_defaut,
+    aeos_presence, mc_evenements, badges_temporaires, orbis_visiteurs_importes,
+    vacations, mc_discussion) et 'DOUMER'→'SITE DOUMER'.
+
+### Tests (25/11)
+- `py_compile` OK : app.py, utils/site_tools.py, visiteurs_attendus.py,
+  visiteur_imprevu.py, badges.py, badges_sites_admin.py, evacuation_incendie.py.
+- `_test_sites_badges_tmp.py` : UUID OUEMO/DOUMER OK ; site inconnu → None/[] ;
+  badges fallback V.001–V.030 (migration pas encore appliquée) ; hotes OUEMO = 167,
+  DOUMER = 0, inconnu = 0.
+- `_test_hotes_cross_tmp.py` : 0 prestataire cross-site ; 1 « intersection » agent
+  = faux positif (LEROUX Maéva existe 2× dans Agents_Publics, une ligne OUEMO
+  légitime + une ligne FERRY — le filtre id_site est correct).
+- Non-régression messagerie : `TEST_MULTISITE_MSG_OK` + `TEST_DEST_COS_OK` rejoués OK.
+
+### Restant à faire
+- Utilisateur exécute les 2 SQL dans Supabase, puis re-test badges (source=bdd,
+  DOUMER vide tant que non configuré via le module admin).
+- Configurer les badges de SITE DOUMER via « 🏷️ Badges par Site (Admin) ».
+- Recette navigateur : agent DOUMER ne voit plus visiteurs/hôtes/présences OUEMO.
+- Suivi : vérifier le cloisonnement des modules restants (main_courante, registre,
+  suivi_rondes, anomalies, recherche_prestataires) — audit rapide à faire.

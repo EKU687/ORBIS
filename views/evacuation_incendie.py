@@ -26,7 +26,12 @@ def get_now_nc() -> datetime.datetime:
 
 
 def fetch_aeos_presents(site_id: str) -> list[dict]:
-    """Récupère les permanents présents remontés automatiquement par AEOS."""
+    """Récupère les permanents présents remontés automatiquement par AEOS.
+
+    25/11 multisite : STRICTEMENT le site demandé. L'ancien « repli de
+    sécurité » qui remontait TOUS les sites quand le site strict était vide
+    a été supprimé (c'était la fuite cross-site de « Présences sur site »).
+    """
     try:
         site_target = str(site_id).upper().strip() if site_id else "DINUM"
         res = (
@@ -35,14 +40,7 @@ def fetch_aeos_presents(site_id: str) -> list[dict]:
             .eq("site_id", site_target)
             .execute()
         )
-        data = res.data or []
-
-        # Repli de sécurité : si aucun résultat sur le site strict, on récupère tout
-        if not data:
-            res_all = supabase.table("aeos_presence").select("*").execute()
-            data = res_all.data or []
-
-        return data
+        return res.data or []
     except Exception as e:
         st.error(f"⚠️ Erreur chargement AEOS : {e}")
         return []
@@ -70,8 +68,11 @@ def fetch_orbis_visiteurs_presents(site_id: str) -> list[dict]:
             .execute()
         )
         for vis in res_bdg.data or []:
+            # 25/11 : colonnes réelles de badges_temporaires (beneficiaire_nom,
+            # numero_badge, type_beneficiaire, societe_organisme, observations)
             nom_test = (
-                vis.get("nom_porteur")
+                vis.get("beneficiaire_nom")
+                or vis.get("nom_porteur")
                 or vis.get("nom_agent")
                 or vis.get("nom_complet")
                 or vis.get("nom")
@@ -81,10 +82,13 @@ def fetch_orbis_visiteurs_presents(site_id: str) -> list[dict]:
                 clean_visiteurs.append(
                     {
                         "nom_porteur": str(nom_test).strip().upper(),
-                        "num_badge": vis.get("num_badge", "Sans Badge"),
-                        "type_badge": vis.get("type_porteur", "VISITEUR"),
-                        "organisme": vis.get("organisme", "Extérieur"),
-                        "hote_referent": vis.get("hote_referent", "Non précisé"),
+                        "num_badge": vis.get("numero_badge")
+                        or vis.get("num_badge", "Sans Badge"),
+                        "type_badge": vis.get("type_beneficiaire")
+                        or vis.get("type_porteur", "VISITEUR"),
+                        "organisme": vis.get("societe_organisme")
+                        or vis.get("organisme", "Extérieur"),
+                        "hote_referent": vis.get("observations", "Non précisé"),
                     }
                 )
 

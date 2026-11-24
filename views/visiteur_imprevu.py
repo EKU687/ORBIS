@@ -2,7 +2,7 @@
 # MODULE : ENREGISTREMENT VISITEUR IMPRÉVU (views/visiteur_imprevu.py)
 # Inclus : Demandes spontanées, validation de l'hôte référent,
 #          Modes Livraison Quai / Dépôt-Récup Matériel / AGENT-GNC / Sans Badge physique,
-#          et filtrage strict des badges Visiteurs (V.001 à V.030) occupés.
+#          et filtrage strict des badges Visiteurs du SITE (table sites_badges, 25/11).
 # =========================================================================
 import datetime
 from pathlib import Path
@@ -17,6 +17,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.append(str(ROOT_DIR))
 
 from utils.db_client import supabase
+from utils.site_tools import fetch_badges_site, fetch_hotes_site
 
 # Fuseau horaire Nouvelle-Calédonie (UTC+11)
 TZ_NC = zoneinfo.ZoneInfo("Pacific/Noumea")
@@ -28,46 +29,13 @@ def get_now_nc() -> datetime.datetime:
 
 
 @st.cache_data(ttl=300)
-def fetch_hotes_referents_list() -> list[str]:
+def fetch_hotes_referents_list(site_nom: str) -> list[str]:
     """
-    Récupère la liste unifiée des hôtes (Agents Publics + Prestataires)
-    depuis Supabase pour alimenter le menu déroulant.
+    25/11 multisite : hôtes référents UNIQUEMENT du site demandé
+    (Agents_Publics.id_site + Prestataires.id_sites filtrés sur l'UUID du site).
+    Fail-closed : site inconnu -> liste vide.
     """
-    hotes = []
-
-    # 1. Chargement des Agents Publics
-    try:
-        res_agents = (
-            supabase.table("Agents_Publics")
-            .select("nom, prenom")
-            .order("nom")
-            .execute()
-        )
-        if res_agents.data:
-            for ag in res_agents.data:
-                nom = str(ag.get("nom") or "").strip().upper()
-                prenom = str(ag.get("prenom") or "").strip().capitalize()
-                if nom:
-                    hotes.append(f"{nom} {prenom} (Agent Public)")
-    except Exception as e:
-        st.warning(f"⚠️ Chargement Agents_Publics impossible : {e}")
-
-    # 2. Chargement des Prestataires
-    try:
-        res_presta = (
-            supabase.table("Prestataires").select("nom, prenom").order("nom").execute()
-        )
-        if res_presta.data:
-            for pr in res_presta.data:
-                nom = str(pr.get("nom") or "").strip().upper()
-                prenom = str(pr.get("prenom") or "").strip().capitalize()
-                if nom:
-                    hotes.append(f"{nom} {prenom} (Prestataire)")
-    except Exception as e:
-        st.warning(f"⚠️ Chargement Prestataires impossible : {e}")
-
-    # Tri par ordre alphabétique sans doublons
-    hotes_tries = sorted(list(set(hotes)))
+    hotes_tries = fetch_hotes_site(site_nom)
     return ["Sélectionner un hôte / agent référent..."] + hotes_tries
 
 
@@ -183,7 +151,13 @@ def show():
     }
     badges_occupes_totaux = badges_v_occupes.union(badges_session_occupes)
 
-    tous_badges_v = [f"V.{i:03d}" for i in range(1, 31)]
+    # 25/11 multisite : badges visiteurs PROPRES AU SITE (table sites_badges)
+    tous_badges_v, source_badges_v = fetch_badges_site(site_actuel, "VISITEUR")
+    if source_badges_v == "vide":
+        st.warning(
+            f"⚠️ Aucun badge Visiteur configuré pour le site **{site_actuel}**."
+            " Passez par le module « 🏷️ Badges par Site (Admin) » pour les définir."
+        )
 
     # 🎯 INTÉGRATION DES TROIS MODES DE PASSAGE SANS BADGE PHYSIQUE ORBIS
     OPTIONS_SANS_BADGE = [
@@ -199,7 +173,11 @@ def show():
     )
 
     # Charger la liste dynamique des hôtes référents
-    liste_hotes = fetch_hotes_referents_list()
+    liste_hotes = fetch_hotes_referents_list(site_actuel)
+    if len(liste_hotes) <= 1:
+        st.warning(
+            f"⚠️ Aucun hôte référent enregistré pour le site **{site_actuel}**."
+        )
 
     with st.form("form_visiteur_imprevu", clear_on_submit=True):
         col_nom, col_org, col_hote = st.columns([1.5, 1.5, 2])

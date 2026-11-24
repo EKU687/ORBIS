@@ -1,7 +1,8 @@
 # =========================================================================
 # MODULE : SUIVI GÉNÉRAL ET VISITEURS ATTENDUS (views/visiteurs_attendus.py)
 # Inclus : Synchronisation BDD, Importation CSV réservée ADMIN (Persistance Supabase),
-#          Gestion des imprévus, Planning ASAP,
+#          Gestion des imprévus, Planning 100% BDD (orbis_visiteurs_importes, cloisonné
+#          par site — 25/11 : la source Google Sheet ASAP a été retirée),
 #          Modes Livraison / Dépôt-Récup / AGENT-GNC / PRESTATAIRE HABILITÉ,
 #          et Contrôle conditionnel du champ niveau_habilitation (Niveau 2 & 3).
 # =========================================================================
@@ -10,7 +11,6 @@ import io
 from pathlib import Path
 import re
 import sys
-import urllib.request
 import uuid
 import zoneinfo
 import pandas as pd
@@ -21,28 +21,13 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.append(str(ROOT_DIR))
 
 from utils.db_client import supabase
-
-URL_ASAP_CSV = "https://docs.google.com/spreadsheets/d/1cKIlYixzeFtJSO3hVQKjkSv_GRPPqEqkzA7zUbSNyKo/gviz/tq?tqx=out:csv&sheet=RendezVous"
+from utils.site_tools import fetch_badges_site
 
 # Définition du fuseau horaire Nouvelle-Calédonie (UTC+11)
 TZ_NC = zoneinfo.ZoneInfo("Pacific/Noumea")
 
 
 @st.cache_data(ttl=180)
-def fetch_asap_data(url: str) -> pd.DataFrame:
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as response:
-            csv_data = response.read().decode("utf-8")
-
-        df = pd.read_csv(io.StringIO(csv_data))
-        df.columns = [str(col).strip() for col in df.columns]
-        return df
-    except Exception as e:
-        st.error(f"⚠️ Erreur de chargement du fichier CSV ASAP : {e}")
-        return pd.DataFrame()
-
-
 @st.cache_data(ttl=300)
 def fetch_prestataires_map() -> dict[str, str]:
     """
@@ -169,14 +154,14 @@ def fetch_badges_temporaires_actifs(site_id: str) -> tuple[dict[str, str], set[s
     try:
         res = (
             supabase.table("badges_temporaires")
-            .select("nom_porteur, num_badge")
+            .select("beneficiaire_nom, numero_badge")
             .eq("site_id", str(site_id))
             .eq("statut", "EN_COURS")
             .execute()
         )
         for row in res.data or []:
-            nom = str(row.get("nom_porteur", "")).strip().upper()
-            bdg = str(row.get("num_badge", "")).strip().upper()
+            nom = str(row.get("beneficiaire_nom", "")).strip().upper()
+            bdg = str(row.get("numero_badge", "")).strip().upper()
             if nom and bdg:
                 badge_map[nom] = bdg
             if bdg and bdg not in [
@@ -485,7 +470,13 @@ def show():
     # --- CHARGEMENT DU DICTIONNAIRE PRESTATAIRES (NIVEAU 2 ET 3 SEULEMENT) ---
     map_prestataires_niveaux = fetch_prestataires_map()
 
-    tous_badges = [f"V.{i:03d}" for i in range(1, 31)]
+    # 25/11 multisite : liste des badges visiteurs PROPRE AU SITE (table sites_badges)
+    tous_badges, source_badges = fetch_badges_site(site_actuel, "VISITEUR")
+    if source_badges == "vide":
+        st.warning(
+            f"⚠️ Aucun badge Visiteur configuré pour le site **{site_actuel}**."
+            " Passez par le module « 🏷️ Badges par Site (Admin) » pour les définir."
+        )
 
     OPTIONS_SANS_BADGE = [
         "📦 LIVRAISON (Quai / Sans badge)",
@@ -546,10 +537,10 @@ def show():
                             supabase.table("badges_temporaires").update(
                                 {
                                     "statut": "RESTITUE",
-                                    "heure_restitution": now_nc.isoformat(),
+                                    "restitue_at": now_nc.isoformat(),
                                 }
                             ).eq("site_id", str(site_actuel)).eq(
-                                "nom_porteur", nom_key
+                                "beneficiaire_nom", nom_key
                             ).eq(
                                 "statut", "EN_COURS"
                             ).execute()
@@ -581,12 +572,11 @@ def show():
     else:
         st.info("ℹ️ Aucun visiteur imprévu actuellement présent sur site.")
 
-    # --- 2. VISITEURS ATTENDUS (ASAP + BDD VISITEURS IMPORTÉS) ---
+    # --- 2. VISITEURS ATTENDUS (BDD UNIQUEMENT, cloisonnés par site — 25/11) ---
     st.markdown(f"### 👥 Visiteurs Attendus (Planning du {selected_str_fr})")
 
-    df_asap = fetch_asap_data(URL_ASAP_CSV)
     df_bdd_imports = fetch_visiteurs_importes_bdd(site_actuel, selected_date)
-    df_raw = pd.concat([df_asap, df_bdd_imports], ignore_index=True)
+    df_raw = df_bdd_imports
 
     if not df_raw.empty:
         if "statut" in df_raw.columns:
@@ -681,10 +671,10 @@ def show():
                                     supabase.table("badges_temporaires").update(
                                         {
                                             "statut": "RESTITUE",
-                                            "heure_restitution": now_nc.isoformat(),
+                                            "restitue_at": now_nc.isoformat(),
                                         }
                                     ).eq("site_id", str(site_actuel)).eq(
-                                        "nom_porteur", nom_visiteur
+                                        "beneficiaire_nom", nom_visiteur
                                     ).eq(
                                         "statut", "EN_COURS"
                                     ).execute()
@@ -771,23 +761,26 @@ def show():
                                         valeur_badge = badge_sel
                                         ref_entree = "REF-VIS-IN"
 
-                                    payload_badge_asap = {
+                                    # 25/11 : colonnes réelles de badges_temporaires
+                                    payload_badge = {
                                         "site_id": site_actuel,
-                                        "num_badge": valeur_badge,
-                                        "nom_porteur": nom_visiteur,
-                                        "type_porteur": "VISITEUR_ATTENDU",
-                                        "hote_referent": organisateur,
+                                        "numero_badge": valeur_badge,
+                                        "beneficiaire_nom": nom_visiteur,
+                                        "type_beneficiaire": "VISITEUR_ATTENDU",
+                                        "societe_organisme": organisateur,
+                                        "observations": f"Hôte référent : {organisateur}",
                                         "statut": "EN_COURS",
-                                        "heure_attribution": now_nc.isoformat(),
+                                        "remis_at": now_nc.isoformat(),
+                                        "remis_par": agent_connecte,
                                     }
                                     try:
                                         supabase.table("badges_temporaires").upsert(
-                                            payload_badge_asap,
-                                            on_conflict="site_id,num_badge",
+                                            payload_badge,
+                                            on_conflict="site_id,numero_badge",
                                         ).execute()
                                     except Exception as err_b:
                                         print(
-                                            f"Note enregistrement badge ASAP : {err_b}"
+                                            f"Note enregistrement badge visiteur : {err_b}"
                                         )
 
                                     if valeur_badge in ["LIVRAISON", "DEPOT_MATERIEL"]:

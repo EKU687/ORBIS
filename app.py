@@ -372,6 +372,8 @@ ROLES_ADMIN_ONLY = ["ADMIN", "SUPER_ADMIN", "CHARGE_SURETE"]
 ROLES_HYPERVISION = ["ADMIN", "SUPER_ADMIN", "CHARGE_SURETE", "COS"]
 if role_actif in ROLES_ADMIN_ONLY:
     NAVIGATION_MAP["consignes_admin"] = "🎯 Consignes Ciblées (Admin)"
+    # 25/11 multisite : gestion des badges physiques par site (table sites_badges)
+    NAVIGATION_MAP["badges_sites_admin"] = "🏷️ Badges par Site (Admin)"
 if role_actif in ROLES_HYPERVISION:
     NAVIGATION_MAP["hypervision"] = "🛡️ Hypervision COS"
 
@@ -475,6 +477,11 @@ elif module_actif == "permis":
     from views import permis
 
     permis.show()
+
+elif module_actif == "badges_sites_admin":
+    from views import badges_sites_admin
+
+    badges_sites_admin.show()
 
 elif module_actif == "consignes_admin":
     from views import consignes_admin

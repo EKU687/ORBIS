@@ -10,6 +10,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.append(str(ROOT_DIR))
 
 from utils.db_client import supabase
+from utils.site_tools import fetch_badges_site
 
 # Définition du fuseau horaire local (Nouvelle-Calédonie / UTC+11)
 TZ_NC = zoneinfo.ZoneInfo("Pacific/Noumea")
@@ -90,8 +91,8 @@ def get_referentiel_personnes() -> dict:
 def show():
     st.title("🏷️ Gestion des Badges Temporaires")
     st.caption(
-        "Suivi des affectations et restitutions des badges de secours (T.001 à"
-        " T.020)."
+        "Suivi des affectations et restitutions des badges de secours du site"
+        " (liste définie par site — module « 🏷️ Badges par Site (Admin) »)."
     )
 
     site_actuel = st.session_state.get("site_actif", "DINUM")
@@ -156,12 +157,18 @@ def show():
         st.subheader("Attribution d'un badge temporaire")
 
         badges_occupes = [b["numero_badge"] for b in badges_en_cours]
-        t_list = [f"T.{i:03d}" for i in range(1, 21)]
+        # 25/11 multisite : badges temporaires PROPRES AU SITE (table sites_badges)
+        t_list, source_badges_t = fetch_badges_site(site_actuel, "TEMPORAIRE")
         dispo_list = [t for t in t_list if t not in badges_occupes]
 
-        if not dispo_list:
+        if source_badges_t == "vide":
             st.error(
-                "⛔ Tous les badges temporaires (T.001 à T.020) sont"
+                f"⛔ Aucun badge Temporaire configuré pour le site **{site_actuel}**."
+                " Passez par le module « 🏷️ Badges par Site (Admin) » pour les définir."
+            )
+        elif not dispo_list:
+            st.error(
+                "⛔ Tous les badges temporaires de ce site sont"
                 " actuellement attribués !"
             )
         else:
