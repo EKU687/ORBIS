@@ -55,6 +55,14 @@ def show():
     user_info = st.session_state.get("user_profile", {})
     role = str(user_info.get("role", "")).upper().strip()
 
+    # 25/11 : blocage vue COS (le menu sidebar est déjà masqué pour ce rôle)
+    if role == "COS":
+        st.error(
+            "⛔ Accès restreint : la gestion des permis est réservée aux "
+            "administrateurs, responsables de sûreté et habilités."
+        )
+        st.stop()
+
     # 🎯 Rôles autorisés à éditer et valider les permis de conduire
     # 25/11 : COS retiré de l'édition des permis (réservé ADMIN/SURETE/HABI)
     ROLES_HABILITES_PERMIS = [

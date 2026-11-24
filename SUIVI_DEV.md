@@ -225,3 +225,15 @@ cross-site (sélecteur de site, messagerie, hypervision, registre) mais perd :
 - Push `dev-2026-11`, recette, merge `main`, déploiement Streamlit Cloud.
 - Suivi portail-hub : ajouter « COS » à `ROLES_PORTAIL_ET_ORBIS` (portail-hub/app.py:39)
   + contrôle login en dur (app.py:78) — seulement avec accord utilisateur.
+
+### 25/11 (suite 3) — Correction : le menu « Gestion des Permis » restait visible pour le COS
+- Constat recette (capture sidebar COS) : l'entrée 🚗 était ajoutée dans le
+  `NAVIGATION_MAP.update(...)` **inconditionnel** d'`app.py` → visible pour tous les rôles.
+- Correctif :
+  - `app.py` : « permis » sorti du bloc inconditionnel, ajouté sous condition
+    `role_actif != "COS"` (app.py:367)
+  - `views/permis.py` : blocage vue `role == "COS"` (st.error + st.stop, permis.py:59),
+    en défense en profondeur (mirror du contrôle de `consignes_admin.py`)
+- Tests : `py_compile` OK (app.py, views/permis.py) ; grep OK.
+- Note : « 🚨 Anomalies & Consignes Générales » reste visible pour tous (ce n'est
+  PAS l'admin des consignes ciblées) — conforme à la décision.

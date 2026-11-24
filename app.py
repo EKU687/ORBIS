@@ -359,9 +359,12 @@ NAVIGATION_MAP.update(
         "suivi_rondes": "🔦 Suivi des Rondes",
         "anomalies": "🚨 Anomalies & Consignes Générales",
         "badges": label_badges,
-        "permis": "🚗 Gestion des Permis",
     }
 )
+
+# 25/11 : le COS n'a plus accès à la Gestion des Permis (menu retiré du sidebar)
+if role_actif != "COS":
+    NAVIGATION_MAP["permis"] = "🚗 Gestion des Permis"
 
 # Séparation ADMIN général / COS (25/11) : le COS garde l'hypervision (son écran)
 # mais plus les consignes ciblées admin.
