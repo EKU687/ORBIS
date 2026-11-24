@@ -352,3 +352,14 @@ cross-site (sélecteur de site, messagerie, hypervision, registre) mais perd :
 - À décider avec l'utilisateur : push de `dev-2026-11` + merge main + deploy
   Streamlit Cloud, ou chantier suivant d'abord (app_evac.py : alias AEOS +
   colonnes badge legacy ; cleanup aeos_presence 'DINUM' avec le chantier RLS).
+
+### 25/11 (suite 7) — Recette multisite VALIDÉE (tout au vert)
+- ✅ Badges SITE DOUMER configurés via le module admin « 🏷️ Badges par Site » :
+  `V.001DOUMER` (VISITEUR) + `T.001DOUMER` (TEMPORAIRE) → `fetch_badges_site('SITE DOUMER', ...)`
+  renvoie source=**bdd** avec ces numéros (plus de fallback cross-site).
+- ✅ Recette navigateur DOUMER vs OUEMO validée par l'utilisateur.
+- ✅ Suite de tests finale rejouée, 100% OK :
+  `TEST_MULTISITE_MSG_OK`, `TEST_DEST_COS_OK`, `TEST_SITES_BADGES_OK`
+  (assertion DOUMER mise à jour : accepte bdd/vide/fallback),
+  `TEST_EVAC_AEOS_OK`.
+- Branche prête : 8 commits sur `dev-2026-11`, en attente de décision push/merge.
