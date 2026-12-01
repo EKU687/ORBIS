@@ -1,6 +1,6 @@
 # 📋 ORBIS — Suivi de Développement
 
-**Dernière mise à jour :** 25/11/2026 — chantier MULTISITE : problème messagerie cloisonnée posé (analyse)
+**Dernière mise à jour :** 01/12/2026 — synchro manuelle sheet ASAP → BDD ajoutée (bouton agent dans `visiteurs_attendus.py` + `utils/rdv_sync.py`), testée en dry-run (voir § Séance du 01/12) ; avant : 29/11/2026 — chantier MULTISITE **déployé en PROD et validé** sur portail-gnc.streamlit.app
 **Branche courante :** `dev-2026-11` (créée depuis `main` @ `c1766b4`, **locale uniquement** — pas encore pushée sur origin)
 **Branche courante :** `dev-2026-11` (créée depuis `main` @ `c1766b4`, **locale uniquement** — pas encore pushée sur origin)
 **Branche prod :** `main` = `origin/main` (à jour)
@@ -363,3 +363,149 @@ cross-site (sélecteur de site, messagerie, hypervision, registre) mais perd :
   (assertion DOUMER mise à jour : accepte bdd/vide/fallback),
   `TEST_EVAC_AEOS_OK`.
 - Branche prête : 8 commits sur `dev-2026-11`, en attente de décision push/merge.
+
+---
+
+## 🗓️ Séance du 29/11 — Déploiement PROD du chantier MULTISITE (branche dev-2026-11 → main)
+
+**Contexte :** reprise après la séance du 25/11 (recette multisite validée, branche prête).
+
+**Vérifications préalables (29/11) :**
+- `git status` propre côté suivis (47 fichiers locaux NON suivis — AGENTS.md, CONTEXT.md,
+  `docs/AUDIT_SECURITE_RLS_2026-11-23.md`, `_test_*_tmp.py`, etc. — **laissés en local**,
+  dépôt GitHub public) ;
+- diff `main..dev-2026-11` = 15 fichiers (code + 4 SQL + SUIVI_DEV.md), aucun fichier
+  sensible (.env/secrets/audit) ; `.streamlit/secrets.toml` bien gitignoré (non suivi) ;
+- `py_compile` OK sur les 9 fichiers Python modifiés ;
+- `main` = `origin/main` = `c1766b4` = base de la branche → merge en **fast-forward** ;
+- aucun workflow Actions déclenché sur push (2 workflows = crons planifiés uniquement).
+
+**Actions exécutées (demande explicite utilisateur 29/11) :**
+1. `git push origin dev-2026-11` → branche sauvegardée sur origin (new branch).
+2. `git checkout main` + `git merge --ff-only dev-2026-11` + `git push origin main`
+   → `c1766b4..9d1b34b` sur main.
+3. **Déploiement PROD** : Streamlit Cloud redéploie automatiquement `portail-gnc.streamlit.app`
+   sur push de main. Vérification : `GET /` → HTTP 303 redirect `/-/login` (auth Streamlit Cloud)
+   = app vivante et servie ; pas de 502/503.
+
+**Fichiers déployés :** app.py, utils/site_tools.py, views/{discussion,badges,
+badges_sites_admin,consignes_admin,evacuation_incendie,permis,visiteur_imprevu,
+visiteurs_attendus}.py, sql/{check_utilisateur_role,migration_mc_discussion_multisite,
+migration_sites_badges,normalize_site_legacy}.sql, SUIVI_DEV.md.
+
+**Tests exécutés :** py_compile (9 fichiers) OK ; recette navigateur multisite déjà validée
+le 25/11 (suite de tests 100 % OK). **Non réalisé ici :** recette PROD connectée (login
+portail-gnc.streamlit.app) — à faire par l'utilisateur.
+
+**Problèmes connus :** aucun nouveau. Rappel : audit RLS toujours en attente (doc local
+`docs/AUDIT_SECURITE_RLS_2026-11-23.md`, chantier week-end) ; `app_evac.py` (mini-app console
+de crise) à aligner (alias AEOS + colonnes badge legacy) si chantier validé.
+
+**Prochaine action précise :**
+1. ✅ **Recette PROD validée par l'utilisateur (29/11)** : « C'est good, j'ai testé en PROD,
+   c'est validé » sur `https://portail-gnc.streamlit.app`. Chantier MULTISITE clos.
+2. ✅ **Décision utilisateur (29/11) : aucun chantier pour le moment — tout est reporté à
+   plus tard.** Chantiers en attente, à reprendre quand demandé :
+   - chantier sécurité RLS week-end (doc local `docs/AUDIT_SECURITE_RLS_2026-11-23.md`,
+     incluant l'accès `?view=mouvements` sans auth signalé ci-dessus et la rotation des clés) ;
+   - `app_evac.py` : alias AEOS 'DINUM'→'SITE OUEMO' + colonnes badge legacy ;
+   - cleanup des 82 lignes 'DINUM' dans `aeos_presence` (à faire avec la RLS) ;
+   - workflows Actions node24 : vérifier les 2 crons dans l'onglet GitHub Actions (noté 23/11) ;
+   - portail-hub : rôle « COS » dans `ROLES_PORTAIL_ET_ORBIS` + contrôle login (accord
+     explicite requis).
+3. Cette entrée de SUIVI_DEV.md est modifiée **localement, non pushée volontairement**
+   (éviter un redémarrage PROD Streamlit pour un commit docs) ; elle partira avec le
+   prochain commit de code (ou push demandé explicitement).
+
+---
+
+## 🗓️ Séance du 01/12 — Diagnostic : « aucun RDV plannifié affiché ce jour » (poste de garde)
+
+**Signalement utilisateur (01/12, ~15:40 NC = 2026-12-01) :** l'agent du poste de sécurité
+ne voit aucun rendez-vous planifié aujourd'hui dans « 👥 Visiteurs Attendus ».
+
+**Vérification du code (lecture seule) :**
+- Avant le 25/11 (commit `1693528`), `views/visiteurs_attendus.py` lisait le Google Sheet ASAP :
+  `URL_ASAP_CSV = "https://docs.google.com/spreadsheets/d/1cKIlYixzeFtJSO3hVQKjkSv_GRPPqEqkzA7zUbSNyKo/gviz/tq?tqx=out:csv&sheet=RendezVous"`
+  + `df_raw = pd.concat([df_asap, df_bdd_imports])`. **Supprimé le 25/11** (décision
+  « planning 100 % BDD ») : `df_raw = df_bdd_imports` uniquement, source
+  `orbis_visiteurs_importes` (import CSV admin), cloisonnée par `site_id`.
+- Donc oui, la source sheet a été retirée volontairement → plus rien ne s'affiche si les
+  RDV ne sont pas en BDD.
+
+**Sondes BDD + sheet (lecture seule, 01/12) :**
+- `orbis_visiteurs_importes` : **24 lignes au total** (22 × SITE OUEMO 2026-09-17,
+  2 × SITE OUEMO 2026-11-24) — **0 ligne pour aujourd'hui 2026-12-01**.
+- Sheet ASAP « RendezVous » (69 lignes, dates jusqu'au 14/12/2026) : **9 RDV pour le
+  01/12/2026**. **Le sheet n'a PAS de colonne site** (global, tous sites mélangés).
+- Le chemin BDD du code est correct (filtre `site_id` + `date_visite` ISO ; les 2 lignes du
+  24/11 s'afficheraient à cette date).
+
+**Conclusion :** comportement attendu depuis le 25/11 — les RDV du jour existent bien dans
+le sheet ASAP (9) mais ne sont plus lus ; la BDD est vide pour aujourd'hui. Le poste de
+garde ne voit donc rien. **Point sécurité à verser au chantier audit :** l'URL gviz du sheet
+est publique (lisible sans auth, avec noms/e-mails des visiteurs).
+
+**Options proposées (à décider avec l'utilisateur) :**
+- **A.** Réintégrer le sheet en lecture auto (comme avant) — **déconseillé** : pas de
+  colonne site → fuite cross-site réintroduite (c'est pour ça qu'il a été retiré).
+- **B. (recommandé)** Garder la BDD comme source d'affichage ; ajouter un bouton ADMIN
+  « 🔄 Synchroniser le sheet RendezVous → BDD » qui importe les RDV d'une date choisie
+  dans `orbis_visiteurs_importes` avec le `site_id` choisi par l'admin (cloisonnement
+  préservé, import explicite et traçable).
+- **C.** Ajouter une colonne « site » dans le sheet ASAP puis réintégrer la lecture auto
+  filtrée par site — implique de modifier le sheet partagé (autres consommateurs ?) et
+  l'URL publique reste lisible.
+- En attendant : l'admin peut importer le CSV du sheet via le module existant
+  « [ADMIN] Importer des Rendez-vous en masse ».
+
+**Décision :** en attente de l'utilisateur (01/12).
+
+### 01/12 (suite) — Implémentation : synchro manuelle sheet ASAP → BDD (bouton agent)
+
+**Décision utilisateur (01/12) :** option C écartée (ne pas modifier le sheet) ; option B
+retenue mais **sans cron 30 min jugé trop long** → bouton manuel pour l'agent, synchro
+immédiate à la demande. Le cron automatique reste possible plus tard (le module est
+réutilisable en CLI).
+
+**Livré (01/12) — test local validé puis déployé en PROD (push main) :**
+- `utils/rdv_sync.py` (nouveau) : `sync_rdv_depuis_sheet(site_id, jours_fenetre=14,
+  dry_run=False)` — lit le CSV gviz de l'onglet `RendezVous` (URL env `ASAP_RDV_CSV_URL`,
+  fallback constante), fenêtre aujourd'hui→+14 j (TZ Pacific/Noumea), lignes marquées
+  `cree_par='SYNC_ASAP'`, rapprochement par clé naturelle (date_visite, nom, heure_arrivee) :
+  insert / update / delete des lignes obsolètes. **Aucune migration SQL requise** (pas de
+  nouvelle colonne ; `cree_par` sert de marqueur). CLI : `--dry-run`, `--site`, `--jours`.
+- `views/visiteurs_attendus.py` : bouton « 📥 Sync RDV (ASAP) » dans l'en-tête, **visible par
+  tous les agents** (pas seulement admin), avec toast de résultat (ajoutés/maj/supprimés/lus)
+  + `st.cache_data.clear()` + rerun ; légende sous le titre « Visiteurs Attendus ».
+- Sheet inchangé ; BDD reste la source d'affichage cloisonnée par site.
+
+**Tests exécutés (01/12) :**
+- `py_compile` OK (`utils/rdv_sync.py`, `views/visiteurs_attendus.py`).
+- `python utils/rdv_sync.py --dry-run --site "SITE OUEMO" --jours 14` (lecture seule) :
+  `fetched=69, inserted=67, updated=0, deleted=0, skipped=2` — cohérent avec le sheet
+  (67 RDV entre le 01/12 et le 15/12, 2 lignes hors fenêtre du 15/05/2026). Aucune
+  écriture (dry-run).
+
+**Tests exécutés (01/12, local) :**
+- Test manuel validé par l'utilisateur en local (http://localhost:8501) : clic sur
+  « 📥 Sync RDV (ASAP) » → écriture réelle BDD confirmée en lecture seule :
+  **67 lignes `cree_par='SYNC_ASAP'`** pour SITE OUEMO (fenêtre 01/12→14/12), dont
+  **9 RDV pour le 01/12/2026** → visibles dès lors en PROD (l'app PROD lit la BDD).
+- Rollback possible : `DELETE FROM public.orbis_visiteurs_importes WHERE cree_par='SYNC_ASAP';`
+
+**Tests non réalisés :** cron automatique (à ajouter plus tard si voulu, le module
+`utils/rdv_sync.py` est réutilisable en CLI) ; recette PROD du bouton (à faire après
+redéploiement : le bouton doit apparaître en PROD et re-synchroniser sans erreur).
+
+**Problèmes connus :** synchro limitée au site courant (`site_actif`) — chaque site doit
+être synchronisé depuis une session de ce site (admin multi-sites peut changer de site).
+À noter pour la mise en service DOUMER.
+
+### 29/11 (suite) — Point sécurité signalé en relisant app.py
+- `?view=mouvements` ouvre `views/app_mouvements.show()` **avant** le contrôle
+  `auth.est_connecte()` (app.py § « ACCÈS DIRECT MONITEUR MOUVEMENTS (SANS AUTHENTIFICATION
+  OBLIGATOIRE) ») → la console des flux entrées/sorties est servie sans login. Avec la RLS
+  non protectrice constatée (audit 23/11), les données dépendent alors entièrement des
+  policies Supabase. **À intégrer au chantier sécurité RLS week-end** (réserver la vue
+  aux connectés, ou rely on RLS renforcée).

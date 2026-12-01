@@ -22,6 +22,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from utils.db_client import supabase
 from utils.site_tools import fetch_badges_site
+from utils.rdv_sync import sync_rdv_depuis_sheet
 
 # Définition du fuseau horaire Nouvelle-Calédonie (UTC+11)
 TZ_NC = zoneinfo.ZoneInfo("Pacific/Noumea")
@@ -319,8 +320,8 @@ def show():
     # 1. Date courante en Nouvelle-Calédonie
     aujourdhui_nc = datetime.datetime.now(TZ_NC).date()
 
-    # 2. En-tête avec Sélecteur de date et Bouton d'actualisation
-    c_head1, c_head2, c_head3 = st.columns([2, 1.5, 1])
+    # 2. En-tête avec Sélecteur de date, Bouton d'actualisation et Bouton de synchro ASAP
+    c_head1, c_head2, c_head3, c_head4 = st.columns([2, 1.5, 1, 1.2])
 
     with c_head1:
         selected_date = st.date_input(
@@ -343,6 +344,30 @@ def show():
         st.write("")
         st.write("")
         if st.button("🔄 Actualiser", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
+
+    with c_head4:
+        st.write("")
+        st.write("")
+        # 01/12 : bouton manuel pour TOUS les agents (pas seulement admin) — sync
+        # immédiate du planning depuis le sheet ASAP vers la BDD (site courant)
+        if st.button(
+            "📥 Sync RDV (ASAP)",
+            use_container_width=True,
+            help="Synchronise maintenant le planning Rendez-vous depuis le Google Sheet ASAP vers la BDD (site courant).",
+        ):
+            with st.spinner("Synchronisation du sheet ASAP en cours..."):
+                res_sync = sync_rdv_depuis_sheet(site_actuel)
+            if res_sync.get("error"):
+                st.error(f"❌ Sync ASAP en échec : {res_sync['error']}")
+            else:
+                st.toast(
+                    f"✅ Sync ASAP : {res_sync['inserted']} ajouté(s), "
+                    f"{res_sync['updated']} mis à jour, {res_sync['deleted']} supprimé(s) "
+                    f"({res_sync['fetched']} ligne(s) lue(s) dans le sheet).",
+                    icon="📥",
+                )
             st.cache_data.clear()
             st.rerun()
 
@@ -574,6 +599,10 @@ def show():
 
     # --- 2. VISITEURS ATTENDUS (BDD UNIQUEMENT, cloisonnés par site — 25/11) ---
     st.markdown(f"### 👥 Visiteurs Attendus (Planning du {selected_str_fr})")
+    st.caption(
+        "Planning BDD (source d'affichage, cloisonné par site) — synchronisable à la "
+        "demande depuis le Google Sheet ASAP via le bouton « 📥 Sync RDV (ASAP) » en haut de page."
+    )
 
     df_bdd_imports = fetch_visiteurs_importes_bdd(site_actuel, selected_date)
     df_raw = df_bdd_imports
