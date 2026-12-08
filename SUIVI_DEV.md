@@ -1,6 +1,6 @@
 # 📋 ORBIS — Suivi de Développement
 
-**Dernière mise à jour :** 01/12/2026 — synchro manuelle sheet ASAP → BDD ajoutée (bouton agent dans `visiteurs_attendus.py` + `utils/rdv_sync.py`), testée en dry-run (voir § Séance du 01/12) ; avant : 29/11/2026 — chantier MULTISITE **déployé en PROD et validé** sur portail-gnc.streamlit.app
+**Dernière mise à jour :** 01/12/2026 — bouton « Sync RDV (ASAP) » déployé en PROD (commit `baf4dca`) et **PROD validée**, version **v3.3.3** (voir § Séance du 01/12) ; avant : 29/11/2026 — chantier MULTISITE **déployé en PROD et validé** sur portail-gnc.streamlit.app
 **Branche courante :** `dev-2026-11` (créée depuis `main` @ `c1766b4`, **locale uniquement** — pas encore pushée sur origin)
 **Branche courante :** `dev-2026-11` (créée depuis `main` @ `c1766b4`, **locale uniquement** — pas encore pushée sur origin)
 **Branche prod :** `main` = `origin/main` (à jour)
@@ -502,6 +502,17 @@ redéploiement : le bouton doit apparaître en PROD et re-synchroniser sans erre
 être synchronisé depuis une session de ce site (admin multi-sites peut changer de site).
 À noter pour la mise en service DOUMER.
 
+### 01/12 (clôture) — PROD validée, version v3.3.3
+- ✅ Recette PROD validée par l'utilisateur (« C'est tout bon. La PROD est validée. »).
+- Commit `baf4dca` déployé sur `main` → portail-gnc.streamlit.app à jour (bouton
+  « 📥 Sync RDV (ASAP) » dispo pour tous les agents).
+- **Version v3.3.3 confirmée sur `origin/main`** (`config.py` : `APP_VERSION="3.3.3"`,
+  déjà commité antérieurement) — le badge PROD affiche v3.3.3.
+- Note : `APP_DATE` vaut encore "24/10/2026" — à passer à "01/12/2026" au prochain push
+  si on veut dater la version dans la sidebar.
+- Cette entrée SUIVI_DEV.md reste **locale non pushée** (évite un redémarrage PROD pour
+  un commit docs) — elle partira avec le prochain commit de code.
+
 ### 29/11 (suite) — Point sécurité signalé en relisant app.py
 - `?view=mouvements` ouvre `views/app_mouvements.show()` **avant** le contrôle
   `auth.est_connecte()` (app.py § « ACCÈS DIRECT MONITEUR MOUVEMENTS (SANS AUTHENTIFICATION
@@ -509,3 +520,113 @@ redéploiement : le bouton doit apparaître en PROD et re-synchroniser sans erre
   non protectrice constatée (audit 23/11), les données dépendent alors entièrement des
   policies Supabase. **À intégrer au chantier sécurité RLS week-end** (réserver la vue
   aux connectés, ou rely on RLS renforcée).
+
+---
+
+## 🗓️ Séance du 07/12 — Hypervision NEDAP : ouverture portes + annuaire consignes
+
+### Signalements utilisateur
+1. « Je ne peux plus ouvrir les portes à distance » (poste de contrôle, `views/controle_visuel_nedap.py`).
+2. « Je n'ai pas toutes les personnes dans Gérer / Affecter une consigne ».
+
+### Diagnostic (sondes lecture seule contre AEOS, 07/12)
+- **Portes** : `NedapClient.unlock_door()` était un **stub SOAP** (`return False`).
+  Le WSDL réel (201 opérations) n'a **aucune** opération d'ouverture de porte
+  (seule `openLocker` pour casiers). La REST `PUT /aeosrs/2.0/entrances/actions/provide-access`
+  est la bonne méthode (validée historiquement, entrance 104 = DINUM C27), mais
+  aujourd'hui **tous les credentials testés → 401 ERR_LOGIN_FAILED** (NEDAP_USER/PASS
+  et admin/<mdp>, hosts srv-ctrlacces et 192.168.48.3). Socket AEOS injoignable
+  (8000/8081 timeout, 8080 = HTTP). → blocant externe : il faut des credentials REST
+  valides (secrets `AEOS_REST_USER` / `AEOS_REST_PASS`).
+- **Annuaire** : `findPerson` sans `PersonInfo` lève une ValidationError →
+  `search_agents` tombait sur le fallback événements (300 max, badgeurs récents
+  seuls) ou 100 max. `findPerson(PersonInfo={}, SearchRange=paginé)` fonctionne :
+  **422 personnes** en base.
+
+### Modifications appliquées (non commitées, en attente décision)
+- `utils/nedap_client.py` :
+  - `_list_all_persons()` : `findPerson(PersonInfo={})` paginé (200/page), cache 5 min ;
+  - `search_agents()` : utilise l'annuaire complet + filtre query + dédoublonnage,
+    fallback événements conservé. **Testé : 422 personnes, filtre KUTER → 3.**
+  - `_list_access_points()` + `resolve_entrance_id()` : mapping porte → EntranceId
+    via `findAccessPoint` (cache 5 min). **Testé : DINUM D3→105, DINUM D1→2, DINUM PORTAIL→102.**
+  - `unlock_door()` : résout l'EntranceId puis appelle REST `provide-access`
+    (credentials `AEOS_REST_USER/PASS`, fallback NEDAP_*). Testé : 401 propre, log clair.
+- `utils/nedap_rest_client.py` : `session.auth = (user, pass)` (Basic sur toutes les
+  requêtes, comme le test validé), `unlock_entrance()` robuste (401 explicite,
+  `nrSuccessful`).
+- `views/controle_visuel_nedap.py` : `COMMANDABLE_DOORS` avec `id` = AccessPoint Id
+  (352/256/306), `ap_name`, `entrance_id` (105/2/102) ; bouton appelle
+  `unlock_door(door_id, door_code, door_name)` ; message d'erreur détaillé (401 = credentials REST).
+
+### Tests exécutés (07/12)
+- `py_compile` OK sur les 3 fichiers.
+- Test réel : SEARCH_ALL=422, SEARCH_KUTER=3, ENTRANCE D3/D1/PORTAIL = 105/2/102,
+  UNLOCK_D3 → 401 ERR_LOGIN_FAILED (aucune porte ouverte, auth refusée avant action) → False.
+
+### Bloquant / reste à faire
+- **Fournir des credentials REST AEOS valides** (compte avec droit provide-access),
+  à mettre dans `.streamlit/secrets.toml` (local) + secrets Streamlit Cloud :
+  `AEOS_REST_USER`, `AEOS_REST_PASS`. Dès lors, `unlock_door` fonctionnera sans autre changement.
+- Alternative à étudier si pas de compte REST : réactiver le Socket Interface AEOS
+  (port à confirmer) ou un scénario de sécurité AEOS.
+- Commit + push à décider (branche courante : `dev-2026-11` locale ? vérifier `git status`).
+
+### 07/12 (suite) — Test credentials REST python.nedap
+- `python.nedap` + nouveau mot de passe (fourni 07/12, **ne pas committer**) :
+  **SOAP OK** (findPersonId → 238 ids), mais **REST 401 ERR_LOGIN_FAILED** sur
+  `/aeosrs/2.0/entrances` et sur `PUT provide-access` (entrance 999999, test sans action).
+  Compte admin des secrets : idem (401 REST). `GET /aeosrs/2.0/current` → 500
+  NotAcceptable (auth acceptée, négociation KO) → le Basic est accepté mais aucun
+  compte n'a le droit REST `provide-access`.
+- **Conclusion** : blocage côté serveur AEOS. Pour débloquer l'ouverture à distance :
+  (a) donner au compte `python.nedap` le droit REST/WebServices côté AEOS, puis mettre
+  `AEOS_REST_USER=python.nedap` + `AEOS_REST_PASS` dans `.streamlit/secrets.toml` (local)
+  et les secrets Streamlit Cloud → `unlock_door` fonctionnera sans autre changement ;
+  (b) ou réactiver le Socket Interface AEOS (port à confirmer, 8000/8081 down le 07/12) ;
+  (c) ou compte dédié REST.
+- Le code ORBIS est prêt et testé (422 personnes, mapping EntranceId 105/2/102,
+  unlock_door → REST avec AEOS_REST_* fallback NEDAP_*).
+
+### 07/12 (suite 2) — OUVERTURE PORTE RÉTABLIE via Socket AEOS (port 8035)
+- Découverte : les anciens scripts (`utils/test_socket_*.py`) pointaient le **port 8035**
+  (pas 8000). `login(NEDAP_USER, NEDAP_PASS)` → `Status:connected to AEOS 2023.2`.
+  Le compte `python.nedap` (nouveau mdp) fonctionne aussi en SOAP et socket.
+- Syntaxe socket qui marche : `<HostName>:<NomAP>.unlock = true;` (répond `true`),
+  puis `= false;` après la durée. Ex: `dtsi-aepu-4-0:DINUM D3.unlock = true;`
+- Cibles résolues via SOAP findAccessPoint : D3 = `dtsi-aepu-4-0:DINUM D3` (entrance 105),
+  D1 = `dtsi-aepu-ip-3-0:DINUM D1` (entrance 2), PORTAIL = `dtsi-aepu-1-0:DINUM PORTAIL` (entrance 102).
+- REST `/aeosrs/2.0/*` : 401 ERR_LOGIN_FAILED pour tous les comptes (Basic non autorisé
+  sur les actions) → conservée en fallback dans `unlock_door` (secrets AEOS_REST_*).
+- Modifs : `utils/nedap_socket_client.py` (port 8035, `unlock_access_point(target, durée)`
+  avec unlock=true/false temporisé), `utils/nedap_client.py` (`resolve_socket_target`,
+  `unlock_door` = socket d'abord puis REST fallback), `utils/nedap_rest_client.py` (Basic session),
+  `views/controle_visuel_nedap.py` (portes avec ap_name/entrance_id, appel avec door_name).
+- **Test réel 07/12 : `unlock_door(DINUM D3, 5s)` → `unlock=true` (true) puis `false` → True.**
+- `search_agents` : 422 personnes (pagination findPerson PersonInfo={}).
+
+### 08/12 — OUVERTURE PORTE : cause racine trouvée et corrigée (testé OK en live)
+- **Diagnostic (probes live contre srv-ctrlacces:8443/8035) :**
+  - Le mapping porte est correct : D3 = AccessPoint Id 352 = `dtsi-aepu-4-0:DINUM D3` = EntranceId 105 (D1=256/2, PORTAIL=306/102). Aucune « autre porte ».
+  - **Socket 8035 : fausse piste.** Toute affectation `<cible>.prop = true;` répond `true` quel que soit le contenu (même des propriétés inexistantes) — aucun effet physique. `get`/`set`/`execute` → « Unknown command ». Le socket ne commande pas les portes sur AEOS 2023.2.
+  - **SOAP : aucune opération d'ouverture de porte** (201 ops, seulement `openLocker` pour casiers).
+  - **REST /aeosrs : la bonne voie, mais le schéma d'auth est `Custom-Basic`** (`WWW-Authenticate: Custom-Basic realm="AeosWebApp"`). `Basic` → 401 ERR_LOGIN_FAILED pour tous les comptes. Avec `Authorization: Custom-Basic base64(user:pass)` + GET préalable (session JSESSIONID path=/aeosrs + XSRF-TOKEN) + PUT avec cookie + en-tête `x-xsrf-token` → **200 `{"nrSuccessful":1}`** (testé : porte D3, entrance 105, compte `NEDAP_USER`=admin).
+  - Piège rencontré : `401 ERR_MAX_LOGINS_REACHED` quand trop de sessions ouvertes pour le compte (chaque requête auth neuve = 1 login ; les sondes de test ont saturé les 2 comptes). En prod, le client REST est mis en cache (1 session réutilisée).
+- **Modifs appliquées (compilées OK) :**
+  - `utils/nedap_rest_client.py` (réécrit) : en-tête `Custom-Basic`, `authenticate()` par GET `/2.0/entrances` (pose les cookies), `unlock_entrance()` = PUT provide-access avec `x-xsrf-token`, retry 1 fois sur 401 (session expirée), succès si `nrSuccessful > 0`.
+  - `utils/nedap_client.py` : `unlock_door()` = **REST d'abord** (EntranceId résolu via SOAP), socket 8035 uniquement en repli si REST injoignable (réseau) — jamais après un 401. `_get_rest_client()` mis en cache (`self._rest_client`) pour garder une seule session REST.
+  - `views/controle_visuel_nedap.py` : message d'erreur détaillé (ERR_LOGIN_FAILED vs ERR_MAX_LOGINS_REACHED).
+- **Tests exécutés :** probe live PUT provide-access [105] → 200 nrSuccessful=1 (porte D3 ouverte) ; e2e `unlock_door(door_id=352...)` OK avec compte NEDAP_* ; avec `AEOS_REST_USER=python.nedap` → 401 ERR_MAX_LOGINS_REACHED (sessions de sonde non expirées) → à retester après expiration.
+- **Reste à faire :** retester le bouton « 🔓 Ouvrir (5s) » dans l'hypervision (toast succès attendu) ; en prod Streamlit Cloud, vérifier que 8443 est joignable et poser `AEOS_REST_USER/PASS` (ou laisser le fallback NEDAP_*) ; si ERR_MAX_LOGINS_REACHED en prod, augmenter « Max logins » du compte dans AEOS ou réduire les sessions concurrentes. Ne pas committer les secrets.
+
+### 08/12 (suite 3) — Correction C27 + point jetons
+- **Correction mapping** (SOAP findEntrance, UnitOfAuthType=OnLine) : entrance 104 = `DINUM.C0.POR27` « BAT C porte 27 — Accès bureau chargé sûreté » = **C27 (AP 302)**, porte du bureau. Entrance 105 = `DINUM.D0.POR03` « salle des imprimantes NORD » = D3 (AP 352). Le 200 nrSuccessful=1 obtenu earlier ouvrait donc D3 (salle des imprimantes), pas le bureau — d'où « la porte ne s'ouvre pas » vu du bureau.
+- `COMMANDABLE_DOORS` corrigé dans `views/controle_visuel_nedap.py` : C27 ajouté en 1er (id 302, entrance 104, code DINUM.C0.POR27), codes corrigés (D3=DINUM.D0.POR03, D1=DINUM.D0.POR01, PORTAIL=DINUM-Portail véhicules). Résolution vérifiée : 302→104, 352→105, 256→2, 306→102.
+- **Auth REST = jetons/session comme vu en console** : `Custom-Basic` + cookie JSESSIONID(/aeosrs) + en-tête `x-xsrf-token` (le XSRF-TOKEN). Preuve live : PUT provide-access [105] → 200 nrSuccessful=1.
+- **Bloquant temporaire** : `401 ERR_MAX_LOGINS_REACHED` pour admin ET python.nedap (sessions ouvertes par les sondes de test, pas encore expirées). unlock_door(302) résout bien entrance 104 mais le REST renvoie ce 401. À débloquer côté console AEOS (propriétés du compte → sessions actives à fermer ou « Max logins » à augmenter), puis retester le bouton C27 dans l'hypervision.
+
+### 08/12 (final) — OUVERTURE PORTE VALIDÉE EN UI PAR L'UTILISATEUR
+- Test utilisateur dans l'hypervision (bouton « 🔓 Ouvrir (5s) » de DINUM C27) : **OK, la porte s'ouvre**. Le correctif REST Custom-Basic + session/XSRF est donc validé de bout en bout.
+- Avant commit : retrait du mot de passe en dur par défaut dans `utils/nedap_rest_client.py` (params username/password désormais obligatoires, passés depuis les secrets) et masquage de `admin/<mdp>` dans ce fichier (ligne 538).
+- Commit : views/controle_visuel_nedap.py, utils/nedap_client.py, utils/nedap_rest_client.py, utils/nedap_socket_client.py, utils/nedap_photo.py, utils/supabase_consignes.py, SUIVI_DEV.md, CONTEXT.md. Exclus : scripts de test avec credentials en dur (utils/test_*.py, *_tmp.py), logs, WSDL dump.
+- Prod (Streamlit Cloud) : poser AEOS_REST_USER / AEOS_REST_PASS (ou laisser le fallback NEDAP_*) dans les secrets Cloud ; vérifier que srv-ctrlacces:8443 est joignable depuis le cloud.
