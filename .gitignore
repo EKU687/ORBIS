@@ -46,3 +46,5 @@ venv.bak/
 ehthumbs.db
 Thumbs.db
 desktop.ini
+# Cles Google OAuth (JAMAIS committer)
+.secrets/

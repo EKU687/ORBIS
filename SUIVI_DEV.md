@@ -630,3 +630,44 @@ redéploiement : le bouton doit apparaître en PROD et re-synchroniser sans erre
 - Avant commit : retrait du mot de passe en dur par défaut dans `utils/nedap_rest_client.py` (params username/password désormais obligatoires, passés depuis les secrets) et masquage de `admin/<mdp>` dans ce fichier (ligne 538).
 - Commit : views/controle_visuel_nedap.py, utils/nedap_client.py, utils/nedap_rest_client.py, utils/nedap_socket_client.py, utils/nedap_photo.py, utils/supabase_consignes.py, SUIVI_DEV.md, CONTEXT.md. Exclus : scripts de test avec credentials en dur (utils/test_*.py, *_tmp.py), logs, WSDL dump.
 - Prod (Streamlit Cloud) : poser AEOS_REST_USER / AEOS_REST_PASS (ou laisser le fallback NEDAP_*) dans les secrets Cloud ; vérifier que srv-ctrlacces:8443 est joignable depuis le cloud.
+
+### 08/12 (post-commit) — Rotation mdp + correctif port socket
+- Mot de passe `python.nedap` régénéré (16 caractères) et **test UI OK** (ouverture porte via REST Custom-Basic).
+- `NEDAP_SOCKET_PORT` corrigé 8000 → **8035** dans `.streamlit/secrets.toml` (8000/8081 sont down ; 8035 est le port socket AEOS 2023.2).
+- **Alerte sécurité** : le contenu de `secrets.toml` a été collé dans le chat → toutes les valeurs exposées sont à faire tourner (SUPABASE_KEY, BREVO_API_KEY, SMTP_PASSWORD, NEDAP_PASS, AEOS_REST_PASS). Ne jamais recoller ce fichier dans le chat.
+- Commit `3f44eeb` en place sur `main` (non pushé).
+
+### 08/12 — Diagnostic accès Google Sheet ASAP (onglet RendezVous)
+- `utils/rdv_sync.py` lit le sheet via l'URL publique gviz (`/gviz/tq?tqx=out:csv&sheet=RendezVous`, overridable via `ASAP_RDV_CSV_URL`).
+- **Test live 08/12 : cette URL renvoie HTTP 401** (mur de connexion Google) → `sync_rdv_depuis_sheet()` retombe en `error: HTTPError 401`. Diagnostic confirmé : le partage « toute personne disposant du lien » a été révoqué, donc le CSV public gviz est inaccessible. Le bouton « 📥 Sync RDV (ASAP) » affiche l'erreur côté UI.
+- Aucune lib Google dans requirements.txt ni le venv (googleapiclient/google-auth absents).
+- Pistes retenues : (1) compte de service GCP + Sheets API v4 (recommandé, sheet reste privé), (2) re-publier le sheet sur le web (expose à nouveau le fichier — écarté), (3) partage avec un Gmail perso (à éviter). En attente de décision.
+- Contrainte ajoutée : pas d'admin Workspace dispo (shadow IT) → pas de compte de service « officiel ».
+  Options retenues sans admin : (A) compte Google dédié (Gmail) + projet GCP perso + OAuth2 (refresh token en secret) + sheet partagé à ce compte ; (B) Google Apps Script web app sur le sheet protégé par token secret ; (C) export CSV manuel + import existant. En attente de choix.
+
+### 08/12 — Sync Sheet ASAP : passage en OAuth2 (compte dédié notification.aditus@gmail.com)
+- Diagnostic confirmé : l'URL publique gviz renvoie HTTP 401 (partage « tous les liens » révoqué).
+- `utils/rdv_sync.py` : `fetch_sheet_rdv()` tente d'abord l'**API Sheets v4** (OAuth2, scope spreadsheets.readonly) puis repli gviz.
+  - Config : `GCP_OAUTH_CLIENT_FILE` (chemin du client_secret JSON, renseigné dans .env local) ou `GCP_OAUTH_CLIENT_JSON` (contenu, pour Streamlit Cloud) ; `GCP_OAUTH_REFRESH_TOKEN` (secret, jamais affiché/commité).
+  - `python utils/rdv_sync.py --auth` : consentement one-time (navigateur, compte dédié) → écrit le refresh token dans `.env`.
+  - Le sheet ASAP doit être partagé en **Lecteur** avec `notification.aditus@gmail.com`.
+  - `SHEET_ID` = ASAP_SHEET_ID (défaut: 1cKIlYixzeFtJSO3hVQKjkSv_GRPPqEqkzA7zUbSNyKo), range `RendezVous!A:Z`.
+- requirements.txt += google-auth, google-api-python-client, google-auth-oauthlib (installés en local, testés).
+- Tests faits : chargement client OK (projet orbis-sync-517104) ; sans refresh token → RuntimeError explicite ; repli gviz → 401 (attendu, sheet privé).
+- Reste : lancer `--auth` une fois, partager le sheet, puis `python utils/rdv_sync.py --dry-run` doit lister les lignes. Cloud : secrets GCP_OAUTH_CLIENT_JSON + GCP_OAUTH_REFRESH_TOKEN.
+- Mise en place OAuth : client_secret JSON déplacé dans `.secrets/` (gitignoré, vérifié via git check-ignore), `.env` → `GCP_OAUTH_CLIENT_FILE=C:/Dev/ORBIS/.secrets/client_secret_....json`. Ligne BREVO_API_KEY réparée (avait été corrompue par un ajout). Recharge OK (projet orbis-sync-517104).
+
+### 08/12 — Pourquoi ORBIS n'affiche que 5 RDV pour le 09/12 (sheet en montre 13)
+- Requête BDD (lecture seule) : `orbis_visiteurs_importes` pour date 2026-12-09 = **5 lignes**, toutes `site_id='SITE OUEMO'`, `cree_par='SYNC_ASAP'`.
+  Fenêtre 08–22/12 : 41 lignes SYNC_ASAP, **toutes sous SITE OUEMO** (dates: 08/12:5, 09/12:5, 10/12:8, 11/12:13, 14/12:10).
+- Explication : la dernière synchro réussie (avant le verrouillage du partage, gviz 401 depuis) n'a importé que 5 lignes pour le 09/12 ; les 8 autres ont été ajoutées ensuite au sheet ou skippées (nom/date non reconnus). La synchro est actuellement KO (401) tant que l'OAuth n'est pas en place.
+- Piège site : le sheet n'a pas de colonne site → toutes les lignes SYNC_ASAP partent sur le `site_id` utilisé au moment du sync (CLI défaut = SITE OUEMO ; app = site actif). La vue filtre par site → si on consulte un autre site, on ne voit rien.
+- Pour resynchroniser : `--auth` (refresh token), partage du sheet avec notification.aditus@gmail.com (Lecteur), puis bouton « Sync RDV (ASAP) » avec le bon site actif (ou CLI `--site "SITE OUEMO"`), puis `--dry-run` pour vérifier fetched/skipped.
+- 403 access_denied au consentement OAuth (projet en mode Test, compte non « utilisateur de test"). Deux solutions : (a) ajouter notification.aditus@gmail.com en utilisateur de test (Console → Écran de consentement OAuth), (b) recommandé : créer un **compte de service** dans le projet orbis-sync-517104, télécharger sa clé JSON dans `.secrets/`, partager le sheet avec son client_email (...@orbis-sync-517104.iam.gserviceaccount.com). `utils/rdv_sync.py` supporte désormais le compte de service en priorité (GCP_SERVICE_ACCOUNT_FILE/_JSON) — aucun consentement navigateur.
+
+### 08/12 (final RDV) — SYNC SHEET ASAP RÉTABLIE (compte de service)
+- Compte de service créé dans le projet orbis-sync-517104, clé JSON dans `.secrets/` (gitignoré), sheet ASAP partagé en Lecteur avec le client_email du SA. `GCP_SERVICE_ACCOUNT_FILE` dans `.env`.
+- `utils/rdv_sync.py` : voie prioritaire = compte de service (API Sheets v4), repli OAuth puis gviz. Compilé OK.
+- **Test OK utilisateur : 14 RDV pour le 09/12 visibles dans ORBIS** après sync (bouton « Sync RDV (ASAP) », site OUEMO).
+- Serveur de test local redémarré sur http://127.0.0.1:8080 (HTTP 200) avec la config à jour.
+- Prod Cloud : secret `GCP_SERVICE_ACCOUNT_JSON` (clé SA en une ligne) — aucun refresh token nécessaire.
