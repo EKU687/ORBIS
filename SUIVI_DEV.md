@@ -687,3 +687,10 @@ redéploiement : le bouton doit apparaître en PROD et re-synchroniser sans erre
 - Cause probable du non-fonctionnement côté Cloud : la lecture du sheet échoue en prod (repli gviz → 401 car sheet privé) si le secret `GCP_SERVICE_ACCOUNT_JSON` est absent/malformé sur Streamlit Cloud. À vérifier dans les secrets Cloud (clé SA en UNE ligne, JSON échappé) + sheet partagé en Lecteur avec le client_email du SA. Le message d'erreur persistant dira exactement quelle voie a échoué.
 - Fichiers modifiés : `views/visiteurs_attendus.py`, `config.py` (3.5.0 → 3.5.1), `SUIVI_DEV.md`.
 - Tests : `py_compile` OK. Test non réalisé : synchro réelle depuis l'app Cloud (à faire après redéploiement, le bandeau persistant affichera succès ou erreur détaillée).
+
+### 11/12 — Clôture chantier synchro ASAP depuis l'app (RÉSOLU)
+- Secret Cloud corrigé : `GCP_SERVICE_ACCOUNT_FILE` (chemin local, inopérant sur Cloud) remplacé par `GCP_SERVICE_ACCOUNT_JSON` (contenu clé SA en une ligne TOML, généré via `json.dumps` du fichier `.secrets/orbis-sync-517104-....json` ; validité vérifiée localement : 1 ligne, 2479 car., JSON identique à la clé d'origine). Fichier temporaire `C:/Temp/gcp_sa_line.txt` à supprimer après usage.
+- **Test OK en prod** : bouton « 📥 Sync RDV (ASAP) » → bandeau persistant ✅ « 0 ajouté(s), 0 mis à jour, 0 supprimé(s) (119 ligne(s) lues dans le sheet) » (site SITE OUEMO, 11/12/2026 10:52). La voie compte de service (Sheets API v4) est active en prod.
+- Synchro CLI du 11/12 : fetched=119, inserted=26, deleted=8, skipped=58 → les 2 RDV QUINOT 00:00 bien insérés ; 8 lignes obsolètes supprimées (dont 7 RDV 10:30 du 11/12 retirés du sheet).
+- Bilan affichage 11/12 : sheet = BDD = 9 RDV ; l'app n'en montre que 5 (13:30) car 4 sont masqués à juste titre : FABRE (REFUSÉ sheet), BARRET + QUINOT SOCOMETRA (absences consignées), QUINOT (sortie 10:36) — événements enregistrés par Catherine RENAUDEAU. Comportement conforme, aucun RDV « perdu ».
+- Restant : supprimer `C:/Temp/gcp_sa_line.txt` ; optionnel = cron GitHub Actions de synchro quotidienne (filet de sécurité si le bouton app échoue).
