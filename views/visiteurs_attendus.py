@@ -359,17 +359,33 @@ def show():
         ):
             with st.spinner("Synchronisation du sheet ASAP en cours..."):
                 res_sync = sync_rdv_depuis_sheet(site_actuel)
-            if res_sync.get("error"):
-                st.error(f"❌ Sync ASAP en échec : {res_sync['error']}")
-            else:
-                st.toast(
-                    f"✅ Sync ASAP : {res_sync['inserted']} ajouté(s), "
-                    f"{res_sync['updated']} mis à jour, {res_sync['deleted']} supprimé(s) "
-                    f"({res_sync['fetched']} ligne(s) lue(s) dans le sheet).",
-                    icon="📥",
-                )
+            # 11/12 : le résultat est stocké en session puis ré-affiché après le
+            # rerun (un toast/st.error émis juste avant st.rerun() est effacé)
+            res_sync["_site"] = site_actuel
+            res_sync["_horodatage"] = datetime.datetime.now(TZ_NC).strftime(
+                "%d/%m/%Y %H:%M:%S"
+            )
+            st.session_state["sync_rdv_result"] = res_sync
             st.cache_data.clear()
             st.rerun()
+
+    # Affichage persistant du résultat de la dernière synchro ASAP (survit au rerun)
+    dernier_sync = st.session_state.get("sync_rdv_result")
+    if dernier_sync:
+        if dernier_sync.get("error"):
+            st.error(
+                f"❌ Sync ASAP en échec ({dernier_sync.get('_horodatage', '')}, "
+                f"site {dernier_sync.get('_site', '?')}) : {dernier_sync['error']}"
+            )
+        else:
+            st.success(
+                f"✅ Sync ASAP du {dernier_sync.get('_horodatage', '')} "
+                f"(site {dernier_sync.get('_site', '?')}) : "
+                f"{dernier_sync['inserted']} ajouté(s), "
+                f"{dernier_sync['updated']} mis à jour, "
+                f"{dernier_sync['deleted']} supprimé(s) "
+                f"({dernier_sync['fetched']} ligne(s) lue(s) dans le sheet)."
+            )
 
     selected_str_fr = selected_date.strftime("%d/%m/%Y")
     selected_str_iso = selected_date.strftime("%Y-%m-%d")

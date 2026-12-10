@@ -680,3 +680,10 @@ redéploiement : le bouton doit apparaître en PROD et re-synchroniser sans erre
 - Tests : `python -m py_compile views/visiteurs_attendus.py` OK ; logique de tri vérifiée sur jeu de test (08:30, 08:30, 9:05, 14:00, --:-- → ordre attendu).
 - Test non réalisé : rendu UI Streamlit en conditions réelles (non lançable ici).
 - Déploiement : push sur `main` → redeploy automatique Streamlit Cloud (prod).
+
+### 11/12 — Diagnostic synchro ASAP depuis l'app Cloud (v3.5.1)
+- Constat : synchro lancée depuis l'app (bouton « 📥 Sync RDV (ASAP) ») n'a RIEN écrit en BDD et aucun message visible. La synchro CLI (`python utils/rdv_sync.py --site "SITE OUEMO"`) fonctionne : fetched=119, inserted=26, deleted=8, skipped=58 — les 2 RDV QUINOT du 11/12 00:00 sont bien insérés (vérifié en BDD).
+- Cause racine du « aucun message » : dans `views/visiteurs_attendus.py`, le toast de succès / le st.error d'échec étaient émis juste avant `st.rerun()` → effacés immédiatement. Correctif : le résultat est stocké dans `st.session_state["sync_rdv_result"]` (avec site + horodatage NC) et ré-affiché en persistant (st.success / st.error) après le rerun.
+- Cause probable du non-fonctionnement côté Cloud : la lecture du sheet échoue en prod (repli gviz → 401 car sheet privé) si le secret `GCP_SERVICE_ACCOUNT_JSON` est absent/malformé sur Streamlit Cloud. À vérifier dans les secrets Cloud (clé SA en UNE ligne, JSON échappé) + sheet partagé en Lecteur avec le client_email du SA. Le message d'erreur persistant dira exactement quelle voie a échoué.
+- Fichiers modifiés : `views/visiteurs_attendus.py`, `config.py` (3.5.0 → 3.5.1), `SUIVI_DEV.md`.
+- Tests : `py_compile` OK. Test non réalisé : synchro réelle depuis l'app Cloud (à faire après redéploiement, le bandeau persistant affichera succès ou erreur détaillée).
