@@ -633,6 +633,27 @@ def show():
                 & (~df_target_date["nom_clean"].isin(absents_bdd))
             ].copy()
 
+        # Tri par heure de RDV croissante (heures non renseignées "--:--" en fin de liste)
+        if not df_target_date.empty:
+            col_heure = (
+                "Heure Arrivée"
+                if "Heure Arrivée" in df_target_date.columns
+                else "Heure Arrivee"
+            )
+            df_target_date["_tri_heure"] = (
+                df_target_date[col_heure]
+                .astype(str)
+                .str.strip()
+                .apply(
+                    lambda h: h.zfill(5)
+                    if re.match(r"^\d{1,2}:\d{2}$", h)
+                    else "99:99"
+                )
+            )
+            df_target_date = df_target_date.sort_values(
+                "_tri_heure", kind="stable"
+            ).drop(columns=["_tri_heure"])
+
         if not df_target_date.empty:
             with st.container(height=450):
                 for idx, row in df_target_date.iterrows():

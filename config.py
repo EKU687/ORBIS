@@ -6,8 +6,8 @@
 import os
 
 # 🎯 Semantic Versioning (SemVer) : MAJOR.MINOR.PATCH
-APP_VERSION = "3.4.0"
-APP_DATE = "08/12/2026"
+APP_VERSION = "3.5.0"
+APP_DATE = "11/12/2026"
 APP_ENV = "PRODUCTION"  # "BETA" ou "PRODUCTION"
 
 APP_NAME = "ORBIS"

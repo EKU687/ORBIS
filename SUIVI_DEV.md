@@ -671,3 +671,12 @@ redéploiement : le bouton doit apparaître en PROD et re-synchroniser sans erre
 - **Test OK utilisateur : 14 RDV pour le 09/12 visibles dans ORBIS** après sync (bouton « Sync RDV (ASAP) », site OUEMO).
 - Serveur de test local redémarré sur http://127.0.0.1:8080 (HTTP 200) avec la config à jour.
 - Prod Cloud : secret `GCP_SERVICE_ACCOUNT_JSON` (clé SA en une ligne) — aucun refresh token nécessaire.
+- Décision : la supervision NEDAP (hypervision) ne tourne **qu'en local** → les secrets AEOS (NEDAP_*, AEOS_REST_*) restent UNIQUEMENT dans `.streamlit/secrets.toml` local, PAS dans Streamlit Cloud (moins d'exposition). Cloud = Supabase + Brevo + `GCP_SERVICE_ACCOUNT_JSON` (si synchro RDV utilisée en prod). Conséquence : la page hypervision NEDAP fera une erreur « Identifiants Nedap introuvables » sur le cloud (attendu, sans danger) — garde-fou à ajouter si besoin.
+
+### 11/12 — Tri des visiteurs attendus par heure de RDV (v3.5.0)
+- Demande de l'agent au poste de sécurité : la liste « 👥 Visiteurs Attendus » doit être affichée par ordre chronologique des heures de RDV.
+- `views/visiteurs_attendus.py` : tri ajouté sur `df_target_date` juste avant l'affichage — clé de tri normalisée (`H:MM` → `HH:MM`), heures invalides/`--:--` rejetées en fin de liste (clé `99:99`), tri stable (ordre BDD conservé à heure égale).
+- Fichiers modifiés : `views/visiteurs_attendus.py`, `config.py` (APP_VERSION 3.4.0 → **3.5.0**, APP_DATE 11/12/2026), `SUIVI_DEV.md`.
+- Tests : `python -m py_compile views/visiteurs_attendus.py` OK ; logique de tri vérifiée sur jeu de test (08:30, 08:30, 9:05, 14:00, --:-- → ordre attendu).
+- Test non réalisé : rendu UI Streamlit en conditions réelles (non lançable ici).
+- Déploiement : push sur `main` → redeploy automatique Streamlit Cloud (prod).
